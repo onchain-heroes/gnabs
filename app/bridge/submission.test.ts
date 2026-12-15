@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type Address, type Hash, parseEther, pad, toEventSelector, toHex } from "viem";
 import { l2BaseTokenAddress } from "viem/zksync";
 import {
-  BRIDGE_TOKENS, STARGATE_ROUTES, confirm, discoverWithdrawals, prepare, proveDestination, submit, type Source,
+  BRIDGE_TOKENS, L1_NATIVE_TOKEN_VAULT, STARGATE_ROUTES, checkDestination, confirm, discoverWithdrawals, prepare, proveDestination, submit, type Source,
 } from "./transactions";
 
 const rpc = vi.hoisted(() => ({
@@ -208,4 +208,26 @@ it("reports only distinct, uninspected withdrawals beyond the local scan budget"
   } finally {
     fetchSpy.mockRestore();
   }
+});
+
+describe("EIP-7702 destination checks", () => {
+  const valid7702 = "0xef010063c0c19a282a1b52b07dd5a65b58948a07dae32b";
+
+  it("allows an EIP-7702 EOA when its delegate accepts incoming ETH", async () => {
+    rpc.getCode.mockResolvedValue(valid7702);
+    rpc.call.mockResolvedValueOnce({ data: "0x" });
+    await expect(checkDestination(source, to)).resolves.toBeUndefined();
+    expect(rpc.call).toHaveBeenCalledWith({
+      account: L1_NATIVE_TOKEN_VAULT,
+      to,
+      value: 1n,
+      data: "0x",
+    });
+  });
+
+  it("rejects an EIP-7702 EOA when its delegate reverts on incoming ETH", async () => {
+    rpc.getCode.mockResolvedValue(valid7702);
+    rpc.call.mockRejectedValueOnce(new Error("execution reverted"));
+    await expect(checkDestination(source, to)).rejects.toThrow(/EIP-7702 delegate rejects incoming ETH/);
+  });
 });

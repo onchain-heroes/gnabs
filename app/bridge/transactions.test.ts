@@ -84,11 +84,17 @@ describe("transfer validation", () => {
     expect(recipient(to.toLowerCase())).toBe(to);
   });
 
-  it("rejects the same AGW, other AGWs, contracts, and delegated accounts", () => {
+  it("rejects the same AGW, other AGWs, and non-7702 contracts, while allowing valid EIP-7702 EOAs", () => {
+    const valid7702 = "0xef010063c0c19a282a1b52b07dd5a65b58948a07dae32b" as const;
+    const zero7702 = "0xef01000000000000000000000000000000000000000000" as const;
     expect(() => validateDestination(source, from, false)).toThrow(/different/);
-    expect(() => validateDestination(source, to, true)).toThrow();
-    expect(() => validateDestination(source, to, false, "0x6040")).toThrow();
-    expect(() => validateDestination(source, to, false, "0xef0100")).toThrow();
+    expect(() => validateDestination(source, from, false, valid7702)).toThrow(/different/);
+    expect(() => validateDestination(source, to, true)).toThrow(/AGW/);
+    expect(() => validateDestination(source, to, true, valid7702)).toThrow(/AGW/);
+    expect(() => validateDestination(source, to, false, "0x6040")).toThrow(/contract code/);
+    expect(() => validateDestination(source, to, false, "0xef0100")).toThrow(/contract code/);
+    expect(() => validateDestination(source, to, false, zero7702)).toThrow(/contract code/);
+    expect(() => validateDestination(source, to, false, valid7702)).not.toThrow();
     expect(() => validateDestination(source, to, false)).not.toThrow();
     expect(() => validateDestination({ ...source, agw: false }, from, false)).not.toThrow();
   });

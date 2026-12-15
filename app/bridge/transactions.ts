@@ -52,6 +52,7 @@ export const LAYERZERO_ABSTRACT_EID = 30324;
 export const LAYERZERO_ETHEREUM_EID = 30101;
 
 export const STARGATE_ETH_POOL: Address = "0x221F0E1280Ec657503ca55c708105F1e1529527D";
+export const L1_NATIVE_TOKEN_VAULT: Address = "0xbeD1EB542f9a5aA6419Ff3deb921A372681111f6";
 
 export type StargateRoute = {
   symbol: "ETH" | "USDC" | "USDT";
@@ -267,6 +268,12 @@ export function recipient(text: string) {
   return getAddress(text);
 }
 
+export function isEip7702Delegation(code?: Hex): boolean {
+  if (!code || !/^0xef0100[0-9a-f]{40}$/i.test(code)) return false;
+  const delegate = `0x${code.slice(8)}` as Address;
+  return !isAddressEqual(delegate, zeroAddress);
+}
+
 export function validateDestination(
   source: Pick<Source, "agw" | "address">,
   to: Address,
@@ -275,9 +282,13 @@ export function validateDestination(
 ) {
   if (source.agw && isAddressEqual(source.address, to))
     throw new Error("Choose a different Ethereum wallet from your Abstract Global Wallet.");
-  if (agw || (code && code !== "0x") || isAddressEqual(to, zeroAddress))
+  if (agw || isAddressEqual(to, zeroAddress))
     throw new Error(
-      "Choose an Ethereum EOA without contract code or delegation. AGW cannot receive this withdrawal.",
+      "Choose a non-AGW Ethereum wallet. Abstract Global Wallets cannot receive this withdrawal on Ethereum mainnet.",
+    );
+  if (code && code !== "0x" && !isEip7702Delegation(code))
+    throw new Error(
+      "Choose an Ethereum EOA without contract code. Smart contracts and AGW cannot receive this withdrawal.",
     );
 }
 
@@ -292,6 +303,20 @@ export async function checkDestination(source: Pick<Source, "agw" | "address">, 
   if (sourceCode && sourceCode !== "0x")
     throw new Error("Choose a separate Ethereum receiving wallet for this Abstract smart account.");
   validateDestination(source, to, agw, code);
+  if (isEip7702Delegation(code)) {
+    try {
+      await ethereum.call({
+        account: L1_NATIVE_TOKEN_VAULT,
+        to,
+        value: 1n,
+        data: "0x",
+      });
+    } catch {
+      throw new Error(
+        "This Ethereum wallet's EIP-7702 delegate rejects incoming ETH transfers. Choose another Ethereum wallet or revoke the delegation first.",
+      );
+    }
+  }
 }
 
 function shortAddress(addr: string) {
