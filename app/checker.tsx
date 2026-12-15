@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowRight,
+  ArrowLeftRight,
   CircleAlert,
   Clipboard,
   LoaderCircle,
@@ -134,12 +135,16 @@ export function Checker() {
       <header>
         <div className="wrap bar">
           <a className="brand" href="/" aria-label="gnabs home">
-            <img src="/icon.svg" alt="" width={32} height={32} />
+            <img src="/icon.svg" alt="" width={22} height={22} />
             gnabs
           </a>
           <span className="network">
             <i /> Abstract Mainnet
           </span>
+          <a href="/bridge" className="bridge-link">
+            <ArrowLeftRight size={14} />
+            Bridge
+          </a>
           <ConnectWallet onAddresses={addConnected} />
         </div>
       </header>
@@ -197,7 +202,7 @@ export function Checker() {
                         onClick={() => paste(i)}
                         aria-label={`Paste wallet ${i + 1}`}
                       >
-                        <Clipboard size={15} />
+                        <Clipboard size={13} />
                         <span>Paste</span>
                       </button>
                     )}
@@ -213,7 +218,7 @@ export function Checker() {
                           else setWarning("");
                         }}
                       >
-                        <X size={18} />
+                        <X size={15} />
                       </button>
                     )}
                   </div>
@@ -237,7 +242,7 @@ export function Checker() {
                       );
                     }}
                   >
-                    <Plus size={18} /> Add wallet
+                    <Plus size={15} /> Add wallet
                   </button>
                 )}
                 {state.kind !== "idle" && (
@@ -272,7 +277,7 @@ export function Checker() {
                 <Wallet /> {count} {count === 1 ? "wallet" : "wallets"}
               </h2>
               <button className="secondary edit" onClick={() => setEditing(true)}>
-                <Pencil size={15} /> Edit<span> wallets</span>
+                <Pencil size={13} /> Edit<span> wallets</span>
               </button>
               <button
                 className="secondary refresh"
@@ -281,14 +286,14 @@ export function Checker() {
                 disabled={loading}
                 onClick={() => load(checked)}
               >
-                <RefreshCw size={16} className={loading ? "spin" : ""} />
+                <RefreshCw size={14} className={loading ? "spin" : ""} />
               </button>
               <CopyButton />
             </div>
           )}
           {state.kind === "error" && (
             <div className="error alert" role="alert">
-              <CircleAlert size={18} />
+              <CircleAlert size={15} />
               {state.message}
               <button onClick={() => load(checked)}>Try again</button>
             </div>

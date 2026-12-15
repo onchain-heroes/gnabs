@@ -44,7 +44,7 @@ export function CopyButton({ address }: { address?: string }) {
         }
       }}
     >
-      <Icon size={address ? 15 : 17} />
+      <Icon size={address ? 13 : 14} />
       {!address && <span>Share</span>}
       <span role="status" className="feedback">
         {status === "copied" ? "Copied!" : status === "failed" ? "Copy failed" : ""}
@@ -55,7 +55,7 @@ export function CopyButton({ address }: { address?: string }) {
 
 function Logo({ token }: { token: Token }) {
   const file = token.symbol === "ETH" ? "eth.svg" : token.symbol.toLowerCase() + ".png";
-  return <img className="token" src={`/tokens/${file}`} alt="" width={32} height={32} />;
+  return <img className="token" src={`/tokens/${file}`} alt="" width={20} height={20} />;
 }
 
 function Amount({ value, token }: { value?: string; token: Token }) {
@@ -77,7 +77,7 @@ export function Results({ data, loading, count }: Props) {
         </h2>
         {data && (
           <span className="block">
-            <Box size={14} /> Block {Number(data.blockNumber).toLocaleString("en-US")}
+            <Box size={13} /> Block {Number(data.blockNumber).toLocaleString("en-US")}
           </span>
         )}
       </div>
@@ -154,7 +154,7 @@ export function Results({ data, loading, count }: Props) {
                           <code>
                             {address.slice(0, 6)}…{address.slice(-4)}
                           </code>
-                          <ArrowUpRight size={16} />
+                          <ArrowUpRight size={13} />
                         </a>
                         <CopyButton address={address} />
                       </div>

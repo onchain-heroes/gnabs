@@ -5,10 +5,10 @@ import { ChevronDown, Wallet } from "lucide-react";
 import type { Address } from "viem";
 import { useConnect, useDisconnect, type Connector } from "wagmi";
 
-const AGW_ID = "xyz.abs.privy";
+export const AGW_ID = "xyz.abs.privy";
 
 /** Order: Abstract Global Wallet first, then announced browser wallets, then generic fallback. */
-function sortConnectors(list: readonly Connector[]): Connector[] {
+export function sortConnectors(list: readonly Connector[]): Connector[] {
   const announced = list.filter((c) => c.id !== AGW_ID && c.id !== "injected");
   const fallback = list.filter((c) => c.id === "injected");
   return [
@@ -19,10 +19,21 @@ function sortConnectors(list: readonly Connector[]): Connector[] {
   ];
 }
 
-function label(c: Connector) {
+export function label(c: Connector) {
   if (c.id === AGW_ID) return "Abstract Global Wallet";
   if (c.id === "injected") return "Browser wallet";
   return c.name;
+}
+
+export function ConnectorIcon({ icon, size = 16 }: { icon?: string; size?: number }) {
+  const [broken, setBroken] = useState(false);
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const img = ref.current;
+    if (img?.complete && img.naturalWidth === 0) setBroken(true);
+  }, [icon]);
+  if (!icon || broken) return <Wallet size={size} />;
+  return <img ref={ref} src={icon} alt="" width={size} height={size} onError={() => setBroken(true)} />;
 }
 
 export function ConnectWallet({ onAddresses }: { onAddresses: (a: Address[]) => void }) {
@@ -76,7 +87,7 @@ export function ConnectWallet({ onAddresses }: { onAddresses: (a: Address[]) => 
   return (
     <div className="connect" ref={ref}>
       <button type="button" className="secondary" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <Wallet size={17} /> Connect wallet <ChevronDown size={15} />
+        <Wallet size={14} /> Connect wallet <ChevronDown size={13} />
       </button>
       {open && (
         <div className="menu" role="menu">
@@ -90,7 +101,7 @@ export function ConnectWallet({ onAddresses }: { onAddresses: (a: Address[]) => 
               disabled={pending !== null}
               onClick={() => connect(c)}
             >
-              {c.icon ? <img src={c.icon} alt="" width={20} height={20} /> : <Wallet size={20} />}
+              <ConnectorIcon icon={c.icon} size={16} />
               <span>{pending === c.uid ? "Connecting…" : label(c)}</span>
             </button>
           ))}

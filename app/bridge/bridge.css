@@ -1,0 +1,55 @@
+.transfer-layout { display: grid; align-items: start; gap: 12px; margin-bottom: 24px; }
+.transfer, .transfer fieldset, .transfer .summary, .transfer label {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.transfer { padding: 14px; font-size: 13px; }
+.transfer fieldset { margin: 0; padding: 0; border: 0; }
+.transfer nav {
+  display: flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid #1b2430;
+  margin-bottom: 2px;
+}
+.transfer nav button { flex: 1; min-height: 29px; border-radius: 6px; color: var(--soft); font-size: 12px; }
+.transfer nav [aria-pressed=true] { color: var(--mint); background: #1a2a2d; }
+.transfer p { color: var(--soft); line-height: 1.5; }
+.transfer h3 { font-size: 13px; color: #dbe4ef; }
+aside.transfer h3 { margin-bottom: -5px; }
+.transfer a, .transfer .source, .transfer p[role=status] { color: var(--mint); display: flex; align-items: center; gap: 6px; }
+.transfer a:hover { text-decoration: underline; }
+.transfer .add { margin-right: 0; min-height: 24px; font-size: 12px; justify-self: start; }
+.transfer .options { display: flex; flex-wrap: wrap; gap: 6px; }
+.transfer .options img { border-radius: 4px; }
+.transfer .options button { flex-grow: 1; padding: 0 10px; min-height: 32px; }
+.transfer .fields { display: grid; grid-template-columns: 1fr 96px; gap: 8px; }
+.transfer label { gap: 5px; font-weight: 550; font-size: 12.5px; color: #d3dde9; }
+.transfer input, .transfer select {
+  font: inherit;
+  font-size: 13px;
+  color: #f1f5fa;
+  background: var(--bg);
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid #2b3847;
+  border-radius: 7px;
+  padding-inline: 10px;
+}
+.transfer :is(input, select):focus { outline: none; border-color: var(--mint); }
+.transfer .primary { margin: 0; width: 100%; min-height: 34px; }
+.transfer .summary { padding: 11px 12px; border-radius: 8px; background: var(--bg); border: 1px solid #1c2633; gap: 8px; }
+.transfer .summary code { color: white; display: block; margin-top: 3px; }
+.transfer .important { color: #ffcf87; font-size: 12.5px; }
+.transfer .alert { margin: 0; }
+.transfer button:disabled { opacity: .45; cursor: default; }
+@media (min-width: 760px) {
+  .transfer-layout { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 16px; }
+  .transfer { padding: 16px; }
+  .transfer nav button { font-size: 12.5px; }
+  .transfer .actions .primary { width: auto; margin-left: auto; }
+}
