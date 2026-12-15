@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeftRight, X } from "lucide-react";
 import type { Address, Hash } from "viem";
-import { Transfers, type TabAction } from "./transfers";
+import { Transfers, type TabAction, type TransfersProps } from "./transfers";
 import "./bridge.css";
 
 export type BridgeModalRequest = {
@@ -18,14 +18,15 @@ export type BridgeModalRequest = {
 type Props = {
   request: BridgeModalRequest | null;
   onClose: () => void;
-  onSuccess?: () => void;
+  onSuccess?: TransfersProps["onSuccess"];
 };
 
 export function BridgeModal({ request, onClose, onSuccess }: Props) {
+  const [signing, setSigning] = useState(false);
   useEffect(() => {
     if (!request) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (!signing && e.key === "Escape") onClose();
     };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -34,7 +35,7 @@ export function BridgeModal({ request, onClose, onSuccess }: Props) {
       document.body.style.overflow = prevOverflow;
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [request, onClose]);
+  }, [request, onClose, signing]);
 
   if (!request) return null;
 
@@ -43,7 +44,7 @@ export function BridgeModal({ request, onClose, onSuccess }: Props) {
       className="bridge-modal-backdrop"
       role="presentation"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!signing && e.target === e.currentTarget) onClose();
       }}
     >
       <div
@@ -64,6 +65,7 @@ export function BridgeModal({ request, onClose, onSuccess }: Props) {
           <button
             type="button"
             className="icon bridge-modal-close"
+            disabled={signing}
             onClick={onClose}
             aria-label="Close bridge modal"
           >
@@ -80,6 +82,7 @@ export function BridgeModal({ request, onClose, onSuccess }: Props) {
             initialAction={request.action}
             initialSymbol={request.symbol}
             initialHash={request.hash}
+            onSigningChange={setSigning}
             onSuccess={onSuccess}
           />
         </div>

@@ -65,6 +65,7 @@ const SUBSTAGE_LABEL: Record<SettlementSubstage, string> = {
 };
 
 function settlingText(w: WithdrawalStatus, nowMs: number) {
+  if (w.proofUnavailable) return "Executed · claim status unavailable";
   const stage = SUBSTAGE_LABEL[w.substage] ?? "Settling";
   const left = formatRemainingCountdown(w.estimatedReadyAt, nowMs);
   return left ? `${stage} · ${left}` : `${stage} on Ethereum`;
@@ -318,7 +319,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
   });
 
   const inFlightWithdrawals = useMemo(
-    () => (withdrawalsQuery.data ?? []).filter((w) => !w.complete),
+    () => (withdrawalsQuery.data?.items ?? []).filter((w) => !w.complete),
     [withdrawalsQuery.data],
   );
   const inFlightStargate = stargateQuery.data ?? [];
@@ -350,7 +351,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
         <div className="summary-meta">
           {data && grandTotalUsd !== null && (
             <span className="total-usd-pill" title="Estimated total USD value across checked wallets">
-              Total <strong>{formatUsd(grandTotalUsd)}</strong>
+              {TOKENS.some(t => totalUsdBySymbol[t.symbol] === null) ? "Partial total" : "Total"} <strong>{formatUsd(grandTotalUsd)}</strong>
             </span>
           )}
           {data && (
@@ -419,6 +420,9 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
               </span>
             )}
           </div>
+          {(withdrawalsQuery.isError || withdrawalsQuery.data?.incomplete) && (
+            <p role="alert">Withdrawal scan incomplete. Refresh or check by hash in Finalize.</p>
+          )}
           <div className="panel wallet-list">
             {loading &&
               Array.from({ length: Math.min(count, 6) }, (_, i) => (
@@ -488,7 +492,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                             onClick={() =>
                               onOpenBridge({
                                 wallet: address,
-                                agw,
+                                agw: agw ?? undefined,
                                 username: username ?? undefined,
                                 action: "Unwrap",
                                 symbol: "WETH",
@@ -504,7 +508,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                           onClick={() =>
                             onOpenBridge({
                               wallet: address,
-                              agw,
+                              agw: agw ?? undefined,
                               username: username ?? undefined,
                               action: "Bridge",
                             })
@@ -546,7 +550,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                             onClick={() =>
                               onOpenBridge?.({
                                 wallet: address,
-                                agw,
+                                agw: agw ?? undefined,
                                 username: username ?? undefined,
                                 action: isWeth ? "Unwrap" : "Bridge",
                                 symbol: t.symbol,
@@ -674,12 +678,12 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                       ))}
 
                       {walletStargate.map((m) => (
-                        <div className="inflight-subitem" key={m.hash}>
+                        <div className="inflight-subitem" key={m.guid}>
                           <div className="inflight-subinfo">
                             <CornerDownRight size={13} className="branch-icon" />
                             <span
                               className="pill settling"
-                              title={m.statusMessage ?? "Stargate V2 auto-delivers to Ethereum in ~1–5 min"}
+                              title={m.statusMessage ?? "Check delivery on LayerZero Scan"}
                             >
                               <Clock size={11} /> Stargate ·{" "}
                               {m.status === "INFLIGHT" ? "In transit (~1–5m)" : m.status}
@@ -702,7 +706,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                                 )}
                               </span>
                             )}
-                            <span className="sub-route">· auto-delivers</span>
+                            <span className="sub-route">{m.status === "INFLIGHT" ? "· auto-delivers" : "· check delivery status"}</span>
                           </div>
                           <a
                             className="secondary sub-cta"

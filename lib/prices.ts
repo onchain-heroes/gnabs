@@ -22,10 +22,10 @@ export async function getTokenPrices(): Promise<TokenPrices> {
         : null;
       const usdc = typeof body.coins?.["coingecko:usd-coin"]?.price === "number"
         ? body.coins["coingecko:usd-coin"].price
-        : 1;
+        : null;
       const usdt = typeof body.coins?.["coingecko:tether"]?.price === "number"
         ? body.coins["coingecko:tether"].price
-        : 1;
+        : null;
       const pengu = typeof body.coins?.["coingecko:pudgy-penguins"]?.price === "number"
         ? body.coins["coingecko:pudgy-penguins"].price
         : null;
@@ -40,8 +40,8 @@ export async function getTokenPrices(): Promise<TokenPrices> {
       cached = { at: Date.now(), prices };
       return prices;
     } catch {
-      if (cached) return cached.prices;
-      return { ETH: null, WETH: null, USDC: 1, USDT: 1, PENGU: null };
+      if (cached && now - cached.at < 5 * PRICE_TTL_MS) return cached.prices;
+      return { ETH: null, WETH: null, USDC: null, USDT: null, PENGU: null };
     } finally {
       inflight = null;
     }

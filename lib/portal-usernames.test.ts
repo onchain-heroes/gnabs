@@ -32,7 +32,7 @@ describe("portal usernames", () => {
     expect(extractPortalUsername(addrB, {})).toBeNull();
   });
 
-  it("caches hits and 404s permanently so each address is fetched only once", async () => {
+  it("reuses fresh hits and 404s while retrying transient failures", async () => {
     const store = makeMemoryStore();
     const fetchFn = vi.fn(async (input: string | URL | Request) => {
       const url = String(input).toLowerCase();

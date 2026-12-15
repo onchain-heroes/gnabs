@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type Address,
   type EIP1193Provider,
@@ -23,7 +23,6 @@ import {
   ExternalLink,
   LoaderCircle,
   RefreshCw,
-  ShieldAlert,
   Wallet,
 } from "lucide-react";
 import { useWalletNicknames } from "@/lib/nicknames";
@@ -33,7 +32,6 @@ import {
   BRIDGEABLE_SYMBOLS,
   BRIDGE_TOKENS,
   CANONICAL_WETH,
-  checkDestination,
   confirm,
   discoverStargateInFlight,
   discoverWithdrawals,
@@ -48,6 +46,7 @@ import {
   stargateRouteFor,
   submit,
   walletBalances,
+  verifyTransferLogs,
   withdrawalStatus,
   type PreparedTransfer,
   type SavedStargateTx,
@@ -69,7 +68,8 @@ export type TransfersProps = {
   initialAction?: TabAction;
   initialSymbol?: string;
   initialHash?: Hash;
-  onSuccess?: () => void;
+  onSuccess?: (receipt: { blockNumber: bigint; ethereum: boolean }) => void;
+  onSigningChange?: (signing: boolean) => void;
 };
 
 type SubmittedTx = {
@@ -77,6 +77,7 @@ type SubmittedTx = {
   ethereum: boolean;
   stargate?: boolean;
   done: boolean;
+  failed?: boolean;
 };
 
 type ReceiverWallet = {
@@ -116,6 +117,7 @@ const SUBSTAGE_LABEL: Record<SettlementSubstage, string> = {
 };
 
 function settlingBadgeText(item: WithdrawalStatus, nowMs: number) {
+  if (item.proofUnavailable) return "Executed · claim status unavailable";
   const stage = SUBSTAGE_LABEL[item.substage] ?? "Settling";
   const left = formatRemainingCountdown(item.estimatedReadyAt, nowMs);
   return left ? `${stage} · ${left}` : `${stage} on Ethereum`;
@@ -188,6 +190,7 @@ export function loadSavedStargateTxs(): SavedStargateTx[] {
           x &&
             typeof x === "object" &&
             isHash((x as SavedStargateTx).hash) &&
+            isHash((x as SavedStargateTx).guid) &&
             isAddress((x as SavedStargateTx).sender) &&
             isAddress((x as SavedStargateTx).receiver) &&
             ((x as SavedStargateTx).symbol === "USDC" || (x as SavedStargateTx).symbol === "USDT") &&
@@ -220,6 +223,7 @@ export function Transfers({
   initialSymbol,
   initialHash,
   onSuccess,
+  onSigningChange,
 }: TransfersProps) {
   const [urlWallet, setUrlWallet] = useState<Address>();
   const initialTargetWallet = useMemo(() => {
@@ -233,10 +237,7 @@ export function Transfers({
   const [action, setAction] = useState<TabAction>(resolvedInitialTab);
   const [source, setSource] = useState<Source>();
   const [verified, setVerified] = useState<Address>();
-  const [verifiedBySignature, setVerifiedBySignature] = useState(false);
   const [manualReceiverInput, setManualReceiverInput] = useState("");
-  const [eoaSelfEligible, setEoaSelfEligible] = useState<boolean | null>(null);
-  const [useDifferentReceiver, setUseDifferentReceiver] = useState(false);
 
   const [symbol, setSymbol] = useState(resolvedInitialSymbol);
   const [amount, setAmount] = useState("");
@@ -309,32 +310,13 @@ export function Transfers({
   // to verify a second receiving account or finalize on Ethereum, then switch back to sign.
   // `submit()` strictly verifies the active wallet matches `source.address` before sending.
 
-  // For EOA source wallets, verify whether the same address is a clean Ethereum EOA (no code/delegation).
-  useEffect(() => {
-    let cancelled = false;
-    if (!source || source.agw) {
-      setEoaSelfEligible(null);
-      return;
-    }
-    setEoaSelfEligible(null);
-    checkDestination(source, source.address)
-      .then(() => {
-        if (!cancelled) setEoaSelfEligible(true);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setEoaSelfEligible(false);
-          setUseDifferentReceiver(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [source]);
+  const operation = useRef<AbortController | null>(null);
+  const minimumBlock = useRef(0n);
+  useEffect(() => () => { operation.current?.abort(); }, []);
 
   const balances = useQuery({
     queryKey: ["bridge-balances", source?.address],
-    queryFn: () => walletBalances(source!.address),
+    queryFn: () => walletBalances(source!.address, minimumBlock.current),
     enabled: !!source,
     retry: 1,
     refetchInterval: 30_000,
@@ -377,23 +359,14 @@ export function Transfers({
     refetchInterval: 20_000,
   });
 
-  const detectedWithdrawals = withdrawalsQuery.data ?? [];
+  const detectedWithdrawals = withdrawalsQuery.data?.items ?? [];
   const inFlightWithdrawals = detectedWithdrawals.filter((w) => !w.complete);
   const readyWithdrawals = inFlightWithdrawals.filter((w) => w.ready);
   const completedWithdrawals = detectedWithdrawals.filter((w) => w.complete);
   const inFlightStargate = stargateQuery.data ?? [];
 
-  // Effective destination address for Bridge.
-  const bridgeReceiver: Address | undefined =
-    action !== "Bridge"
-      ? undefined
-      : source?.agw
-        ? verified
-        : useDifferentReceiver || eoaSelfEligible === false
-          ? verified
-          : eoaSelfEligible === true
-            ? source?.address
-            : undefined;
+  // Only a successful personal_sign recovery can populate verified.
+  const bridgeReceiver = verified;
 
   function switchAction(next: TabAction, nextSymbol?: string, nextAmount = "") {
     setAction(next);
@@ -407,22 +380,29 @@ export function Transfers({
     setManualStatus(undefined);
   }
 
-  async function run(text: string, task: () => Promise<void>) {
-    if (busy) return;
+  async function run(text: string, task: (signal: AbortSignal) => Promise<void>) {
+    if (operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    onSigningChange?.(true);
     setBusy(text);
     setError("");
     try {
-      await task();
+      await task(controller.signal);
     } catch (e) {
+      setReview(undefined);
+      setClaimAck(false);
       setError(quoteError(e));
     } finally {
+      operation.current = null;
+      if (!controller.signal.aborted) onSigningChange?.(false);
       setBusy("");
     }
   }
 
   function saveWithdrawalHash(id: Hash) {
     setHash(id);
-    const next = [id, ...history.filter((h) => h !== id)].slice(0, 30);
+    const next = [...new Set([id, ...loadSavedWithdrawalHashes(), ...history])].slice(0, 30);
     setHistory(next);
     try {
       localStorage.setItem(WITHDRAWAL_HISTORY_KEY, JSON.stringify(next));
@@ -433,37 +413,36 @@ export function Transfers({
 
   async function track(
     id: Hash,
-    opts: {
-      ethereum: boolean;
-      stargate?: { sender: Address; receiver: Address; symbol: "USDC" | "USDT"; amount: string };
-    },
+    opts: { ethereum: true } | { ethereum: false; review: PreparedTransfer; sender: Address },
   ) {
-    setTx({ hash: id, ethereum: opts.ethereum, stargate: Boolean(opts.stargate), done: false });
+    const stargate = !opts.ethereum && opts.review.routeKind === "stargate";
+    setTx({ hash: id, ethereum: opts.ethereum, stargate, done: false });
     setReview(undefined);
     setClaimAck(false);
     setAmount("");
-    if (action === "Bridge" && !opts.stargate) {
-      saveWithdrawalHash(id);
-    } else if (opts.stargate) {
-      saveStargateTx({ hash: id, ...opts.stargate, createdAt: Date.now() });
-    }
+    onSigningChange?.(false);
     setBusy("Waiting for confirmation…");
-    await confirm(id, opts.ethereum);
-    setTx({ hash: id, ethereum: opts.ethereum, stargate: Boolean(opts.stargate), done: true });
+    const receipt = await confirm(id, opts.ethereum).then(receipt => {
+      if (!opts.ethereum) {
+        const sent = verifyTransferLogs(receipt.logs, opts.sender, opts.review);
+        if (sent) saveStargateTx({ hash: receipt.transactionHash, ...sent, createdAt: Date.now() });
+        else if (opts.review.action === "Bridge") saveWithdrawalHash(receipt.transactionHash);
+      }
+      return receipt;
+    }).catch(e => {
+      setTx(prev => prev && { ...prev, failed: true });
+      throw e;
+    });
+    setTx({ hash: receipt.transactionHash, ethereum: opts.ethereum, stargate, done: true });
     if (!opts.ethereum) {
-      await balances.refetch();
-      void withdrawalsQuery.refetch();
-      if (opts.stargate) void stargateQuery.refetch();
-      // Secondary refresh in case a fallback RPC lags 1 block behind the receipt.
-      setTimeout(() => {
-        void balances.refetch();
-        onSuccess?.();
-      }, 2500);
+      minimumBlock.current = receipt.blockNumber;
+      void balances.refetch();
+      if (stargate) void stargateQuery.refetch();
     } else {
       setManualStatus(undefined);
-      void withdrawalsQuery.refetch();
     }
-    onSuccess?.();
+    void withdrawalsQuery.refetch();
+    onSuccess?.({ blockNumber: receipt.blockNumber, ethereum: opts.ethereum });
   }
 
   function inspectManualHash() {
@@ -491,22 +470,8 @@ export function Transfers({
   function resetSource() {
     setSource(undefined);
     setVerified(undefined);
-    setVerifiedBySignature(false);
     setManualReceiverInput("");
-    setEoaSelfEligible(null);
-    setUseDifferentReceiver(false);
     switchAction(action);
-  }
-
-  async function applyManualReceiver() {
-    if (!source) return;
-    await run("Validating Ethereum EOA address…", async () => {
-      const addr = recipient(manualReceiverInput.trim());
-      await checkDestination(source, addr);
-      setVerified(addr);
-      setVerifiedBySignature(false);
-      setManualReceiverInput("");
-    });
   }
 
   async function connectReceiverWallet(connector: Connector) {
@@ -518,8 +483,8 @@ export function Transfers({
   }
 
   async function executeFinalize(item: WithdrawalStatus, provider: EIP1193Provider) {
-    await run("Confirm finalization on Ethereum in your wallet…", async () => {
-      const id = await finalize(provider, item.hash);
+    await run("Confirm finalization on Ethereum in your wallet…", async (signal) => {
+      const id = await finalize(provider, item.hash, signal);
       await track(id, { ethereum: true });
     });
   }
@@ -579,7 +544,8 @@ export function Transfers({
           </span>
           {item.timestamp && <span className="muted-inline">{formatTime(item.timestamp)}</span>}
         </div>
-        {item.stage === "settling" && (
+        {item.proofUnavailable && <p>Ethereum execution detected. Retry the claim status check shortly.</p>}
+        {item.stage === "settling" && !item.proofUnavailable && (
           <p className="muted-line">
             Abstract batches settle to Ethereum in ~24h (Committed → ZK Proved → Executed). Once
             executed, finalize with <code>{shortAddr(item.receiver)}</code>.
@@ -696,6 +662,9 @@ export function Transfers({
               <p className="muted-line">Scanning {trackedAddresses.map(shortAddr).join(", ")}</p>
             )}
 
+            {(withdrawalsQuery.isError || withdrawalsQuery.data?.incomplete) && (
+              <p role="alert">Scan incomplete. Refresh or check a withdrawal hash below.</p>
+            )}
             {withdrawalsQuery.isLoading ? (
               <p role="status">
                 <LoaderCircle size={15} className="spin" /> Scanning for in-flight withdrawals…
@@ -705,7 +674,7 @@ export function Transfers({
                 <h3>In-flight native withdrawals ({inFlightWithdrawals.length})</h3>
                 {inFlightWithdrawals.map(renderWithdrawalCard)}
               </div>
-            ) : trackedAddresses.length > 0 || history.length > 0 ? (
+            ) : !withdrawalsQuery.isError && !withdrawalsQuery.data?.incomplete && (trackedAddresses.length > 0 || history.length > 0) ? (
               <div className="summary">
                 <strong>No unfinalized native withdrawals found</strong>
                 <p>
@@ -717,10 +686,10 @@ export function Transfers({
 
             {inFlightStargate.length > 0 && (
               <div className="summary">
-                <strong>In-transit Stargate USDC / USDT transfers ({inFlightStargate.length})</strong>
-                <p>Stargate bridges deliver automatically on Ethereum mainnet—no claim needed.</p>
+                <strong>Stargate USDC / USDT transfers ({inFlightStargate.length})</strong>
+                <p>Check LayerZero Scan for delivery details and any required retries.</p>
                 {inFlightStargate.map((m) => (
-                  <a key={m.hash} href={m.scanUrl} target="_blank" rel="noreferrer">
+                  <a key={m.guid} href={m.scanUrl} target="_blank" rel="noreferrer">
                     {m.hash.slice(0, 10)}…{m.hash.slice(-6)} ({m.status}) <ExternalLink size={12} />
                   </a>
                 ))}
@@ -755,7 +724,7 @@ export function Transfers({
               </button>
             </div>
             {manualStatus &&
-              !inFlightWithdrawals.some((w) => w.hash === manualStatus.hash) &&
+              !detectedWithdrawals.some((w) => w.hash === manualStatus.hash) &&
               renderWithdrawalCard(manualStatus)}
           </>
         ) : (
@@ -774,7 +743,7 @@ export function Transfers({
                   {source.agw ? (
                     <AgwBadge />
                   ) : (
-                    <span className="pill eoa">EOA</span>
+                    <span className="pill eoa">Browser wallet</span>
                   )}
                   <button type="button" className="add" onClick={resetSource}>
                     Change
@@ -829,8 +798,6 @@ export function Transfers({
                       });
                       setSource(identified);
                       setVerified(undefined);
-                      setVerifiedBySignature(false);
-                      setUseDifferentReceiver(false);
                     })
                   }
                 />
@@ -913,7 +880,7 @@ export function Transfers({
                       <Clock size={14} />
                       {readyWithdrawals.length > 0
                         ? `${readyWithdrawals.length} withdrawal${readyWithdrawals.length === 1 ? "" : "s"} ready to finalize on Ethereum`
-                        : `${inFlightWithdrawals.length} withdrawal${inFlightWithdrawals.length === 1 ? "" : "s"} settling on Ethereum`}
+                        : `${inFlightWithdrawals.length} withdrawal${inFlightWithdrawals.length === 1 ? "" : "s"} awaiting confirmation`}
                     </span>
                     <button
                       type="button"
@@ -976,7 +943,7 @@ export function Transfers({
                         <p>
                           Stargate bridge fee:{" "}
                           <strong>
-                            ~{Number(review.bridgeFeeEth ?? "0").toFixed(5)} ETH
+                            {review.bridgeFeeEth} ETH maximum
                           </strong>{" "}
                           (paid on Abstract · auto-delivers on Ethereum, no claim tx needed)
                         </p>
@@ -1040,21 +1007,9 @@ export function Transfers({
                             review.approvalCall
                               ? `Approve ${review.token.symbol} in your wallet (step 1 of 2)…`
                               : "Confirm in your wallet…",
-                            async () => {
-                              const id = await submit(source, review, (msg) => setBusy(msg));
-                              await track(id, {
-                                ethereum: false,
-                                stargate:
-                                  review.routeKind === "stargate" &&
-                                  (review.token.symbol === "USDC" || review.token.symbol === "USDT")
-                                    ? {
-                                        sender: source.address,
-                                        receiver: review.to,
-                                        symbol: review.token.symbol,
-                                        amount: review.estimatedReceived ?? review.input,
-                                      }
-                                    : undefined,
-                              });
+                            async (signal) => {
+                              const id = await submit(source, review, setBusy, signal);
+                              await track(id, { ethereum: false, sender: source.address, review });
                             },
                           )
                         }
@@ -1159,201 +1114,50 @@ export function Transfers({
                       {action === "Bridge" && (
                         <div className="destination-box">
                           <h3>Ethereum receiving wallet</h3>
-                          {source.agw ? (
-                            <>
-                              <div className="agw-warning">
-                                <ShieldAlert size={16} />
-                                <div>
-                                  <strong>AGW detected — destination wallet required</strong>
-                                  <p>
-                                    Your Abstract Global Wallet cannot sign on Ethereum mainnet.
-                                    Connect a different Ethereum EOA wallet you control and sign a
-                                    verification message so you can claim and access your funds.
-                                  </p>
-                                </div>
-                              </div>
-                              {verified ? (
-                                <div className="receiver-bar">
-                                  <div>
-                                    <span className="label-small">
-                                      {verifiedBySignature
-                                        ? "Signature-verified Ethereum EOA"
-                                        : "Verified clean Ethereum EOA (make sure you own this key)"}
-                                    </span>
-                                    <code className="source">
-                                      <Check size={15} /> {verified}
-                                    </code>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    className="add"
-                                    onClick={() => {
-                                      setVerified(undefined);
-                                      setVerifiedBySignature(false);
-                                    }}
-                                  >
-                                    Change
-                                  </button>
-                                </div>
-                              ) : (
-                                <>
-                                  <WalletOptions
-                                    browserOnly
-                                    onSelect={(c) =>
-                                      run("Verify receiving wallet ownership…", async () => {
-                                        const addr = await proveDestination(
-                                          source,
-                                          await providerFor(c),
-                                          { requireDifferent: true },
-                                        );
-                                        setVerified(addr);
-                                        setVerifiedBySignature(true);
-                                      })
-                                    }
-                                  />
-                                  <div className="manual-receiver">
-                                    <span className="label-small">
-                                      Using another account in Rabby or a hardware wallet? Paste its
-                                      Ethereum EOA address:
-                                    </span>
-                                    <div className="scan-row">
-                                      <input
-                                        value={manualReceiverInput}
-                                        placeholder="0x… Ethereum EOA address you control"
-                                        spellCheck={false}
-                                        onChange={(e) => setManualReceiverInput(e.target.value)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Enter") {
-                                            e.preventDefault();
-                                            void applyManualReceiver();
-                                          }
-                                        }}
-                                      />
-                                      <button
-                                        type="button"
-                                        className="secondary"
-                                        disabled={!manualReceiverInput.trim()}
-                                        onClick={() => void applyManualReceiver()}
-                                      >
-                                        Use
-                                      </button>
-                                    </div>
-                                  </div>
-                                </>
-                              )}
-                            </>
-                          ) : !useDifferentReceiver && eoaSelfEligible === true ? (
+                          {verified ? (
                             <div className="receiver-bar">
                               <div>
-                                <span className="label-small">
-                                  Same EOA wallet on Ethereum mainnet (you own this key)
-                                </span>
-                                <code className="source">
-                                  <Check size={15} /> {source.address}
-                                </code>
+                                <span className="label-small">Signature-verified Ethereum EOA</span>
+                                <code className="source"><Check size={15} /> {verified}</code>
+                                {!isAddressEqual(verified, source.address) && (
+                                  <p>Switch back to {shortAddr(source.address)} before submitting.</p>
+                                )}
                               </div>
-                              <button
-                                type="button"
-                                className="add"
-                                onClick={() => {
-                                  setUseDifferentReceiver(true);
-                                  setVerified(undefined);
-                                }}
-                              >
-                                Use another
+                              <button type="button" className="add" onClick={() => setVerified(undefined)}>
+                                Change
                               </button>
                             </div>
-                          ) : eoaSelfEligible === null && !useDifferentReceiver ? (
-                            <p role="status">
-                              <LoaderCircle size={14} className="spin" /> Checking Ethereum EOA
-                              compatibility…
-                            </p>
                           ) : (
                             <>
-                              {eoaSelfEligible === false && (
-                                <p className="important">
-                                  This address has contract or delegated code on Ethereum mainnet.
-                                  Choose a standard Ethereum EOA you control instead.
-                                </p>
-                              )}
-                              {verified ? (
-                                <div className="receiver-bar">
-                                  <div>
-                                    <span className="label-small">
-                                      {verifiedBySignature
-                                        ? "Signature-verified Ethereum EOA"
-                                        : "Verified clean Ethereum EOA (make sure you own this key)"}
-                                    </span>
-                                    <code className="source">
-                                      <Check size={15} /> {verified}
-                                    </code>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    className="add"
-                                    onClick={() => {
-                                      setVerified(undefined);
-                                      setVerifiedBySignature(false);
-                                    }}
-                                  >
-                                    Change
-                                  </button>
-                                </div>
-                              ) : (
-                                <>
-                                  <p>
-                                    Switch to your receiving account in Rabby/your wallet and click
-                                    below to verify, or paste its Ethereum EOA address directly.
-                                  </p>
-                                  <WalletOptions
-                                    browserOnly
-                                    onSelect={(c) =>
-                                      run("Verify receiving wallet ownership…", async () => {
-                                        const addr = await proveDestination(
-                                          source,
-                                          await providerFor(c),
-                                          { requireDifferent: true },
-                                        );
-                                        setVerified(addr);
-                                        setVerifiedBySignature(true);
-                                      })
-                                    }
-                                  />
-                                  <div className="manual-receiver">
-                                    <div className="scan-row">
-                                      <input
-                                        value={manualReceiverInput}
-                                        placeholder="Or paste 0x… Ethereum EOA address you control"
-                                        spellCheck={false}
-                                        onChange={(e) => setManualReceiverInput(e.target.value)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Enter") {
-                                            e.preventDefault();
-                                            void applyManualReceiver();
-                                          }
-                                        }}
-                                      />
-                                      <button
-                                        type="button"
-                                        className="secondary"
-                                        disabled={!manualReceiverInput.trim()}
-                                        onClick={() => void applyManualReceiver()}
-                                      >
-                                        Use
-                                      </button>
-                                    </div>
-                                  </div>
-                                  {eoaSelfEligible === true && (
-                                    <button
-                                      type="button"
-                                      className="add"
-                                      onClick={() => setUseDifferentReceiver(false)}
-                                    >
-                                      Use same EOA ({shortAddr(source.address)})
-                                    </button>
-                                  )}
-                                </>
-                              )}
+                              <p>
+                                {source.agw && "AGW requires a separate Ethereum wallet. "}
+                                Select your receiving account and sign a verification message.
+                                You can paste the expected address first to check the match.
+                              </p>
+                              <label>
+                                Expected Ethereum address (optional)
+                                <input
+                                  value={manualReceiverInput}
+                                  placeholder="0x…"
+                                  spellCheck={false}
+                                  onChange={e => setManualReceiverInput(e.target.value)}
+                                />
+                              </label>
+                              <WalletOptions
+                                browserOnly
+                                onSelect={c =>
+                                  run("Verify receiving wallet ownership…", async signal => {
+                                    const expected = manualReceiverInput.trim();
+                                    const addr = await proveDestination(source, await providerFor(c), {
+                                      expected: expected ? recipient(expected) : undefined,
+                                      requireDifferent: source.agw,
+                                      signal,
+                                    });
+                                    setVerified(addr);
+                                    setManualReceiverInput("");
+                                  })
+                                }
+                              />
                             </>
                           )}
                         </div>
@@ -1396,7 +1200,7 @@ export function Transfers({
 
         {tx && (
           <div className="summary">
-            <strong>{tx.done ? "Transaction confirmed" : "Transaction submitted"}</strong>
+            <strong>{tx.done ? "Transaction confirmed" : tx.failed ? "Confirmation unsuccessful" : "Transaction submitted"}</strong>
             <a
               href={(tx.ethereum ? "https://etherscan.io/tx/" : "https://abscan.org/tx/") + tx.hash}
               target="_blank"
@@ -1405,7 +1209,7 @@ export function Transfers({
               {tx.hash}
               <ArrowUpRight size={16} />
             </a>
-            {tx.stargate && (
+            {tx.done && tx.stargate && (
               <>
                 <p>
                   Stargate is delivering your tokens automatically to Ethereum mainnet (typically
@@ -1420,7 +1224,7 @@ export function Transfers({
                 </a>
               </>
             )}
-            {action === "Bridge" && !tx.stargate ? (
+            {tx.done && action === "Bridge" && !tx.stargate ? (
               <>
                 <p>
                   Saved to your in-flight list. Return to Finalize once Ethereum settlement is
@@ -1434,7 +1238,7 @@ export function Transfers({
                   View in-flight withdrawals <ArrowRight size={16} />
                 </button>
               </>
-            ) : action === "Unwrap" ? (
+            ) : tx.done && action === "Unwrap" ? (
               <button
                 type="button"
                 className="primary"
@@ -1496,8 +1300,7 @@ export function Transfers({
             <h3>ETH · Native Abstract Bridge</h3>
             <p>
               Unwrap WETH first. Native ETH withdrawals settle to Ethereum and require a second
-              claim transaction signed by the receiving Ethereum wallet (with ETH on Ethereum for
-              gas).
+              claim transaction. This app uses the receiving Ethereum wallet to pay claim gas.
             </p>
             <h3>USDC &amp; USDT · Stargate V2</h3>
             <p>

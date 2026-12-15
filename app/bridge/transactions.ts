@@ -26,6 +26,7 @@ import {
   type EIP1193Provider,
   type Hash,
   type Hex,
+  type Log,
 } from "viem";
 import { abstract, mainnet } from "viem/chains";
 import {
@@ -123,6 +124,7 @@ export type PreparedTransfer = {
   l1Symbol?: string;
   estimatedReceived?: string;
   minReceived?: string;
+  minAmountLD?: bigint;
   bridgeFeeWei?: bigint;
   bridgeFeeEth?: string;
   requiresClaim?: boolean;
@@ -141,6 +143,7 @@ export type WithdrawalStatus = {
   ready: boolean;
   complete: boolean;
   stage: WithdrawalStage;
+  proofUnavailable?: boolean;
   substage: SettlementSubstage;
   timestamp?: string;
   estimatedReadyAt?: string;
@@ -151,6 +154,7 @@ export type StargateInFlight = {
   hash: Hash;
   status: string;
   statusMessage?: string;
+  guid: Hash;
   created?: string;
   sender?: Address;
   receiver?: Address;
@@ -161,6 +165,7 @@ export type StargateInFlight = {
 
 export type SavedStargateTx = {
   hash: Hash;
+  guid: Hash;
   sender: Address;
   receiver: Address;
   symbol: "USDC" | "USDT";
@@ -176,12 +181,16 @@ const tokenBridgeAbi = parseAbi([
   "function withdraw(address receiver, address token, uint256 amount)",
   "event WithdrawalInitiated(address indexed sender, address indexed receiver, address indexed token, uint256 amount)",
 ]);
-const unwrapAbi = parseAbi(["function withdraw(uint256 amount)"]);
+const unwrapAbi = parseAbi([
+  "function withdraw(uint256 amount)",
+  "event Withdrawal(address indexed src, uint256 wad)",
+]);
 const tokenMetaAbi = parseAbi([
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
 ]);
 const stargateOftAbi = parseAbi([
+  "event OFTSent(bytes32 indexed guid, uint32 dstEid, address indexed fromAddress, uint256 amountSentLD, uint256 amountReceivedLD)",
   "function token() view returns (address)",
   "function quoteOFT((uint32 dstEid, bytes32 to, uint256 amountLD, uint256 minAmountLD, bytes extraOptions, bytes composeMsg, bytes oftCmd) _sendParam) view returns ((uint256 minAmountLD, uint256 maxAmountLD) limit, (int256 feeAmountLD, string description)[] oftFeeDetails, (uint256 amountSentLD, uint256 amountReceivedLD) receipt)",
   "function quoteSend((uint32 dstEid, bytes32 to, uint256 amountLD, uint256 minAmountLD, bytes extraOptions, bytes composeMsg, bytes oftCmd) _sendParam, bool _payInLzToken) view returns ((uint256 nativeFee, uint256 lzTokenFee) msgFee)",
@@ -233,12 +242,15 @@ export function validateDestination(
 }
 
 export async function checkDestination(source: Pick<Source, "agw" | "address">, to: Address) {
-  const [agw, code, chainId] = await Promise.all([
+  const [agw, code, chainId, sourceCode] = await Promise.all([
     isAGWAccount(l2Read, to),
     ethereum.getCode({ address: to }),
     ethereum.getChainId(),
+    isAddressEqual(source.address, to) ? l2Read.getCode({ address: to }) : undefined,
   ]);
   if (chainId !== mainnet.id) throw new Error("Could not verify Ethereum mainnet.");
+  if (sourceCode && sourceCode !== "0x")
+    throw new Error("Choose a separate Ethereum receiving wallet for this Abstract smart account.");
   validateDestination(source, to, agw, code);
 }
 
@@ -276,12 +288,14 @@ export async function requestAccount(
 export async function proveDestination(
   source: Pick<Source, "agw" | "address">,
   provider: EIP1193Provider,
-  opts?: { requireDifferent?: boolean },
+  opts?: { requireDifferent?: boolean; expected?: Address; signal?: AbortSignal },
 ) {
   const to = await requestAccount(provider, { chooseAccount: true });
+  if (opts?.expected && !isAddressEqual(to, opts.expected))
+    throw new Error("The wallet account does not match the pasted address.");
   if (opts?.requireDifferent && isAddressEqual(source.address, to)) {
     throw new Error(
-      `Wallet returned the same account (${shortAddress(to)}). Switch to your receiving account in Rabby/your wallet popup and try again, or paste the Ethereum EOA address below.`,
+      `Wallet returned the same account (${shortAddress(to)}). Switch to your receiving account in Rabby/your wallet popup and try again, then sign with that account.`,
     );
   }
   await checkDestination(source, to);
@@ -293,6 +307,7 @@ export async function proveDestination(
     "This message does not authorize a transfer.",
     "Nonce: " + toHex(crypto.getRandomValues(new Uint8Array(16))),
   ].join("\n");
+  opts?.signal?.throwIfAborted();
   const signature = await provider.request({ method: "personal_sign", params: [toHex(message), to] });
   const recovered = await recoverMessageAddress({ message, signature });
   if (!isAddressEqual(recovered, to)) throw new Error("The signature does not match the receiving wallet.");
@@ -315,11 +330,14 @@ export async function balanceOf(address: Address, token: Token) {
     : l2Read.getBalance({ address });
 }
 
-export async function walletBalances(address: Address) {
+export async function walletBalances(address: Address, minimumBlock = 0n) {
+  const latest = await l2Read.getBlockNumber({ cacheTime: 0 });
+  const blockNumber = latest < minimumBlock ? minimumBlock : latest;
   const erc20s = BRIDGE_TOKENS.filter((t) => t.address !== null);
   const [eth, results] = await Promise.all([
-    l2Read.getBalance({ address }),
+    l2Read.getBalance({ address, blockNumber }),
     l2Read.multicall({
+      blockNumber,
       allowFailure: true,
       contracts: erc20s.map((t) => ({
         address: t.address!,
@@ -489,6 +507,53 @@ async function selectChain(provider: EIP1193Provider, chain: Chain, address: Add
     throw new Error("Network changed. Reconnect the displayed wallet.");
 }
 
+// Guard the actual request, including viem's internally prepared L1 finalization.
+function signingTransport(provider: EIP1193Provider, address: Address, chain: Chain, signal?: AbortSignal) {
+  return custom({
+    async request(request: { method: string; params?: unknown[] }) {
+      if (request.method === "eth_sendTransaction" || request.method === "wallet_sendTransaction") {
+        const tx = request.params?.[0] as { from: Address; to: Address; data: Hex };
+        if (!isAddressEqual(tx.from, address)) throw new Error("Account changed. Review again.");
+        if (chain.id === mainnet.id) {
+          const [balance, gas, price] = await Promise.all([
+            ethereum.getBalance({ address }),
+            ethereum.estimateGas({ account: address, to: tx.to, data: tx.data }),
+            ethereum.getGasPrice(),
+          ]);
+          if (balance < gas * price * 12n / 10n)
+            throw new Error("Insufficient ETH on Ethereum for claim gas.");
+        }
+        const [[active], current] = await Promise.all([
+          provider.request({ method: "eth_accounts" }), provider.request({ method: "eth_chainId" }),
+        ]);
+        if (!active || !isAddressEqual(active, address))
+          throw new Error(`Account changed. Switch back to ${shortAddress(address)} and review again.`);
+        if (Number(current) !== chain.id) throw new Error("Network changed. Review again.");
+      }
+      signal?.throwIfAborted();
+      return provider.request(request as Parameters<EIP1193Provider["request"]>[0]);
+    },
+  }, { retryCount: 0 });
+}
+
+function checkTokenResult(data: Hex | undefined, operation: string) {
+  // Some legacy tokens return no bytes. ABI bool true is exactly one 32-byte word.
+  if (data && data !== "0x" && data !== toHex(1, { size: 32 }))
+    throw new Error(`The token rejected this ${operation} or returned an invalid result.`);
+}
+
+async function checkGas(address: Address, call: Call, balance: bigint, followingFee?: bigint) {
+  const [gas, price] = await Promise.all([
+    l2Read.estimateGas({ account: address, ...call }),
+    l2Read.getGasPrice(),
+  ]);
+  // The OFT cannot be estimated before allowance exists. Reserve for the send,
+  // then estimate the exact call against the post-approval balance.
+  const reserve = followingFee === undefined ? 0n : followingFee + 1_000_000n * price;
+  if (call.value + gas * price * 12n / 10n + reserve > balance)
+    throw new Error("Leave enough ETH on Abstract for the fees and transaction gas.");
+}
+
 async function prepareStargateBridge(
   source: Source,
   token: Token,
@@ -517,7 +582,10 @@ async function prepareStargateBridge(
   if (!isAddressEqual(oftToken, route.l2Token))
     throw new Error("Stargate pool token mismatch. Refusing to bridge.");
 
-  const receivedLD = oftQuote[2].amountReceivedLD;
+  const [limits, , receipt] = oftQuote;
+  if (amount < limits.minAmountLD || amount > limits.maxAmountLD || receipt.amountSentLD !== amount)
+    throw new Error("Amount exceeds current Stargate route capacity or does not match the quote.");
+  const receivedLD = receipt.amountReceivedLD;
   if (receivedLD <= 0n) throw new Error("Amount is too small to bridge after Stargate fees.");
   const minAmountLD = (receivedLD * 995n) / 1000n || 1n;
 
@@ -529,7 +597,7 @@ async function prepareStargateBridge(
   });
 
   if (ethBalance <= feeQuote.nativeFee) {
-    const needed = Number(formatEther(feeQuote.nativeFee)).toFixed(5);
+    const needed = formatEther(feeQuote.nativeFee);
     throw new Error(`Need more than ${needed} ETH on Abstract to cover the Stargate fee and gas.`);
   }
 
@@ -537,11 +605,10 @@ async function prepareStargateBridge(
   const needsApproval = allowance < amount;
   const approvalCall = needsApproval ? buildApproveCall(route.l2Token, route.oft, amount) : undefined;
 
-  if (approvalCall) {
-    await l2Read.call({ account: source.address, ...approvalCall });
-  } else {
-    await l2Read.call({ account: source.address, ...call });
-  }
+  const nextCall = approvalCall ?? call;
+  const { data } = await l2Read.call({ account: source.address, ...nextCall });
+  if (approvalCall) checkTokenResult(data, "approval");
+  await checkGas(source.address, nextCall, ethBalance, approvalCall ? feeQuote.nativeFee : undefined);
 
   return {
     action: "Bridge",
@@ -555,6 +622,7 @@ async function prepareStargateBridge(
     l1Token: route.l1Token,
     l1Symbol: route.l1Symbol,
     estimatedReceived: formatUnits(receivedLD, token.decimals),
+    minAmountLD,
     minReceived: formatUnits(minAmountLD, token.decimals),
     bridgeFeeWei: feeQuote.nativeFee,
     bridgeFeeEth: formatEther(feeQuote.nativeFee),
@@ -590,23 +658,8 @@ export async function prepare(
   const route = action === "Bridge" && token.address ? await tokenRoute(token.address) : undefined;
   const call = buildCall(action, token, amount, to, route?.bridge);
   const { data } = await l2Read.call({ account: source.address, ...call });
-  if (action === "Send" && token.address && data && data !== "0x" && BigInt(data) === 0n)
-    throw new Error("The token rejected this transfer.");
-
-  // Check native ETH gas headroom when sending/bridging native ETH.
-  if (!token.address) {
-    try {
-      const [gas, gasPrice] = await Promise.all([
-        l2Read.estimateGas({ account: source.address, ...call }),
-        l2Read.getGasPrice(),
-      ]);
-      if (amount + gas * gasPrice > balance) {
-        throw new Error("Leave enough ETH on Abstract to cover the transaction gas fee.");
-      }
-    } catch (e) {
-      if (e instanceof Error && /Leave enough ETH/.test(e.message)) throw e;
-    }
-  }
+  if (action === "Send" && token.address) checkTokenResult(data, "transfer");
+  await checkGas(source.address, call, ethBalance ?? balance);
 
   return {
     action,
@@ -622,39 +675,45 @@ export async function prepare(
   };
 }
 
+function assertReviewedQuote(review: PreparedTransfer, fresh: PreparedTransfer, approved = false) {
+  if (review.routeKind !== "stargate" || fresh.routeKind !== "stargate" ||
+      fresh.call.to !== review.call.to || fresh.l1Token !== review.l1Token ||
+      fresh.amount !== review.amount || fresh.minAmountLD === undefined ||
+      review.minAmountLD === undefined || fresh.minAmountLD < review.minAmountLD ||
+      fresh.bridgeFeeWei === undefined || review.bridgeFeeWei === undefined ||
+      fresh.bridgeFeeWei > review.bridgeFeeWei ||
+      (approved ? !!fresh.approvalCall : fresh.approvalCall?.data !== review.approvalCall?.data))
+    throw new Error("Stargate quote or approval changed. Review the transfer again.");
+}
+
 export async function submit(
   source: Source,
   review: PreparedTransfer,
   onStep?: (message: string) => void,
+  signal?: AbortSignal,
 ) {
   const { action, token, input, to, call } = review;
+  signal?.throwIfAborted();
   await selectChain(source.provider, abstract, source.address);
   const wallet = createWalletClient({
     account: source.address,
     chain: abstract,
-    transport: custom(source.provider, { retryCount: 0 }),
+    transport: signingTransport(source.provider, source.address, abstract, signal),
   });
 
   let fresh = await prepare(source, action, token, input, to);
 
   if (fresh.routeKind === "stargate") {
-    if (fresh.call.to !== call.to || fresh.l1Token !== review.l1Token)
-      throw new Error("The route changed. Review it again.");
+    assertReviewedQuote(review, fresh);
     if (fresh.approvalCall) {
       onStep?.(`Approve ${token.symbol} spend in your wallet (step 1 of 2)…`);
       const approveHash = await wallet.sendTransaction(fresh.approvalCall);
       onStep?.(`Waiting for ${token.symbol} approval confirmation…`);
       await confirm(approveHash, false);
+      signal?.throwIfAborted();
       onStep?.(`Confirm ${token.symbol} bridge in your wallet (step 2 of 2)…`);
       fresh = await prepare(source, action, token, input, to);
-      if (fresh.approvalCall) throw new Error("Token approval did not complete. Please try again.");
-    }
-    if (
-      review.bridgeFeeWei &&
-      fresh.bridgeFeeWei &&
-      fresh.bridgeFeeWei > (review.bridgeFeeWei * 115n) / 100n
-    ) {
-      throw new Error("Stargate bridge fee changed. Review the quote again.");
+      assertReviewedQuote(review, fresh, true);
     }
     return wallet.sendTransaction(fresh.call);
   }
@@ -757,7 +816,9 @@ export async function withdrawalStatus(value: string, timestamp?: string): Promi
   const token = await resolveWithdrawalToken(asset);
   const event = (eth[0] ?? erc[0]).args;
   const details = await getTransactionDetails(l2, { txHash: value });
-  let ready = Boolean(details?.ethExecuteTxHash || details?.status === "verified");
+  if (!details) throw new Error("Withdrawal status is temporarily unavailable.");
+  const executed = Boolean(details.ethExecuteTxHash || details.status === "verified");
+  let ready = executed;
   let complete = false;
   if (ready) {
     try {
@@ -769,7 +830,7 @@ export async function withdrawalStatus(value: string, timestamp?: string): Promi
     }
   }
   const stage: WithdrawalStage = complete ? "finalized" : ready ? "ready" : "settling";
-  const substage: SettlementSubstage = ready || complete
+  const substage: SettlementSubstage = executed
     ? "executed"
     : details?.ethProveTxHash
       ? "proved"
@@ -779,7 +840,7 @@ export async function withdrawalStatus(value: string, timestamp?: string): Promi
   const receivedAt =
     timestamp ?? (details?.receivedAt instanceof Date ? details.receivedAt.toISOString() : details?.receivedAt);
   const estimatedReadyAt =
-    stage === "settling" ? await estimateReadyAt(receipt.l1BatchNumber, receivedAt) : undefined;
+    !executed ? await estimateReadyAt(receipt.l1BatchNumber, receivedAt) : undefined;
 
   return {
     hash: value,
@@ -792,6 +853,7 @@ export async function withdrawalStatus(value: string, timestamp?: string): Promi
     complete,
     stage,
     substage,
+    proofUnavailable: executed && !ready,
     timestamp: receivedAt ?? undefined,
     estimatedReadyAt,
     ethExecuteTxHash: details?.ethExecuteTxHash ?? null,
@@ -804,23 +866,26 @@ type ExplorerTransfer = {
   type?: string;
 };
 
-async function fetchExplorerWithdrawalHashes(address: Address): Promise<Map<Hash, string | undefined>> {
+async function fetchExplorerWithdrawalHashes(address: Address) {
   const found = new Map<Hash, string | undefined>();
+  const signal = AbortSignal.timeout(8000);
   try {
-    const res = await fetch(`${EXPLORER_API}/address/${address}/transfers?type=withdrawal&limit=50`, {
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) return found;
-    const body = (await res.json()) as { items?: ExplorerTransfer[] };
-    for (const item of body.items ?? []) {
-      if (item.type === "withdrawal" && item.transactionHash && isHash(item.transactionHash)) {
-        if (!found.has(item.transactionHash)) found.set(item.transactionHash, item.timestamp);
+    for (let page = 1; page <= 3; page++) {
+      const url = `${EXPLORER_API}/address/${address}/transfers?type=withdrawal&limit=50&page=${page}`;
+      const res = await fetch(url, { signal });
+      if (!res.ok) break;
+      const body = await res.json() as { items?: ExplorerTransfer[]; meta?: { totalPages?: number } };
+      if (!Array.isArray(body.items)) break;
+      for (const item of body.items) {
+        if (item.type === "withdrawal" && item.transactionHash && isHash(item.transactionHash))
+          found.set(item.transactionHash, item.timestamp);
       }
+      if (page >= (body.meta?.totalPages ?? 1)) return { found, incomplete: false };
     }
   } catch {
-    /* Graceful fallback to saved hashes / manual lookup */
+    // Keep successful pages and let the UI offer a manual lookup.
   }
-  return found;
+  return { found, incomplete: true };
 }
 
 async function mapPool<T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -836,47 +901,67 @@ async function mapPool<T, R>(items: readonly T[], concurrency: number, fn: (item
   return out;
 }
 
+// Completed withdrawals need no more proof requests during this browser session.
+const completed = new Map<Hash, WithdrawalStatus>();
+
 export async function discoverWithdrawals(
   addresses: readonly Address[],
   savedHashes: readonly Hash[] = [],
-): Promise<WithdrawalStatus[]> {
-  const uniqueAddrs = [...new Set(addresses.map((a) => getAddress(a)))];
-  const hashMap = new Map<Hash, string | undefined>();
-
-  for (const h of savedHashes) {
-    if (isHash(h)) hashMap.set(h, undefined);
-  }
-
-  const explorerMaps = await Promise.all(uniqueAddrs.map(fetchExplorerWithdrawalHashes));
-  for (const m of explorerMaps) {
-    for (const [h, ts] of m.entries()) {
-      hashMap.set(h, ts ?? hashMap.get(h));
+) {
+  const tracked = new Set(addresses.map(a => getAddress(a)));
+  const scans = await mapPool([...tracked], 5, fetchExplorerWithdrawalHashes);
+  let incomplete = scans.some(scan => scan.incomplete);
+  const queues = scans.map(scan => [...scan.found.entries()]);
+  const candidates = new Map<Hash, string | undefined>();
+  // Round robin keeps an active wallet from crowding out the other wallets.
+  for (let i = 0; queues.some(queue => i < queue.length); i++) {
+    for (const queue of queues) {
+      if (queue[i]) candidates.set(...queue[i]);
     }
   }
-
-  const entries = [...hashMap.entries()].slice(0, 25);
-  if (entries.length === 0) return [];
-
-  const inspected = await mapPool(entries, 2, async ([hash, ts]) => {
+  const inspected = new Map<Hash, WithdrawalStatus>();
+  const pending = new Map<Hash, string | undefined>();
+  for (const [hash, ts] of candidates) {
+    const known = completed.get(hash);
+    if (known) inspected.set(hash, known);
+    else if (pending.size < 50) pending.set(hash, ts);
+    else incomplete = true;
+  }
+  // Local submissions have a separate budget, including before explorer indexing.
+  for (const hash of savedHashes.slice(0, 30)) {
+    if (!isHash(hash)) continue;
+    const known = completed.get(hash);
+    if (known) inspected.set(hash, known);
+    else if (!pending.has(hash)) pending.set(hash, undefined);
+  }
+  await mapPool([...pending], 3, async ([hash, ts]) => {
     try {
-      return await withdrawalStatus(hash, ts);
+      const item = await withdrawalStatus(hash, ts);
+      inspected.set(hash, item);
+      if (item.complete) {
+        if (completed.size >= 500) completed.delete(completed.keys().next().value!);
+        completed.set(hash, item);
+      }
     } catch {
-      return null;
+      incomplete = true;
     }
   });
-
   const stageRank: Record<WithdrawalStage, number> = { ready: 0, settling: 1, finalized: 2 };
-  return inspected
-    .filter((item): item is WithdrawalStatus => item !== null)
-    .sort((a, b) => {
-      if (stageRank[a.stage] !== stageRank[b.stage]) return stageRank[a.stage] - stageRank[b.stage];
-      if (a.timestamp && b.timestamp) return b.timestamp.localeCompare(a.timestamp);
-      return 0;
-    });
+  const items = [...inspected.values()]
+    .filter(w => !tracked.size || tracked.has(getAddress(w.receiver)) ||
+      (w.sender && tracked.has(getAddress(w.sender))))
+    .sort((a, b) => stageRank[a.stage] - stageRank[b.stage] ||
+      (b.timestamp ?? "").localeCompare(a.timestamp ?? ""));
+  return { items, incomplete };
 }
 
 type LayerZeroMessage = {
-  pathway?: { srcEid?: number; dstEid?: number; sender?: { id?: string } };
+  guid?: string;
+  pathway?: {
+    srcEid?: number; dstEid?: number;
+    sender?: { id?: string; address?: string };
+    receiver?: { address?: string };
+  };
   source?: { tx?: { txHash?: string; from?: string; payload?: string } };
   status?: { name?: string; message?: string };
   created?: string;
@@ -901,6 +986,7 @@ export function decodeStargateTaxiPayload(payload?: string): {
   if (cmd !== 1) return {};
   const assetId = parseInt(hex.slice(2, 6), 16);
   const symbol = STARGATE_ASSET_SYMBOLS[assetId];
+  if (!symbol || !/^0{24}$/.test(hex.slice(6, 30)) || hex.length % 2) return {};
   const receiverHex = "0x" + hex.slice(30, 70);
   const receiver = isAddress(receiverHex) ? getAddress(receiverHex) : undefined;
   const amountHex = hex.slice(70, 86);
@@ -918,123 +1004,124 @@ export async function discoverStargateInFlight(
   addresses: readonly Address[],
   savedTxs: readonly SavedStargateTx[] = [],
 ): Promise<StargateInFlight[]> {
-  const uniqueAddrs = [...new Set(addresses.map((a) => getAddress(a)))];
+  const tracked = new Set(addresses.map(a => getAddress(a)));
   const seen = new Map<Hash, StargateInFlight>();
   const delivered = new Set<Hash>();
 
-  await Promise.all(
-    uniqueAddrs.map(async (addr) => {
-      try {
-        const res = await fetch(`${LAYERZERO_SCAN_API}/messages/wallet/${addr}?limit=20`, {
-          signal: AbortSignal.timeout(5000),
-        });
-        if (!res.ok) return;
-        const body = (await res.json()) as { data?: LayerZeroMessage[] };
-        for (const msg of body.data ?? []) {
-          const hash = msg.source?.tx?.txHash;
-          const status = msg.status?.name ?? "";
-          if (
-            msg.pathway?.srcEid === LAYERZERO_ABSTRACT_EID &&
-            msg.pathway?.dstEid === LAYERZERO_ETHEREUM_EID &&
-            hash &&
-            isHash(hash)
-          ) {
-            if (status === "DELIVERED") {
-              delivered.add(hash);
-              continue;
-            }
-            if (status && !seen.has(hash)) {
-              const from = msg.source?.tx?.from;
-              const decoded = decodeStargateTaxiPayload(msg.source?.tx?.payload);
-              seen.set(hash, {
-                hash,
-                status,
-                statusMessage: msg.status?.message,
-                created: msg.created,
-                sender: from && isAddress(from) ? getAddress(from) : undefined,
-                receiver: decoded.receiver,
-                symbol: decoded.symbol,
-                amount: decoded.amount,
-                scanUrl: `https://layerzeroscan.com/tx/${hash}`,
-              });
-            }
-          }
-        }
-      } catch {
-        /* Best-effort status check */
-      }
-    }),
-  );
-
-  // Include locally submitted Stargate bridges from the last 30 minutes before LayerZero Scan indexes them.
-  const cutoff = Date.now() - 30 * 60_000;
-  for (const saved of savedTxs) {
-    if (saved.createdAt < cutoff || seen.has(saved.hash) || delivered.has(saved.hash)) continue;
-    // Check tx status directly on LayerZero Scan if not returned by wallet query yet.
+  async function scan(path: string, expected?: Hash) {
     try {
-      const res = await fetch(`${LAYERZERO_SCAN_API}/messages/tx/${saved.hash}`, {
-        signal: AbortSignal.timeout(4000),
-      });
-      if (res.ok) {
-        const body = (await res.json()) as { data?: LayerZeroMessage[] };
-        const msg = body.data?.[0];
-        if (msg?.status?.name === "DELIVERED") continue;
-        seen.set(saved.hash, {
-          hash: saved.hash,
-          status: msg?.status?.name ?? "INFLIGHT",
-          statusMessage: msg?.status?.message ?? "Indexing on LayerZero…",
-          created: msg?.created ?? new Date(saved.createdAt).toISOString(),
-          sender: saved.sender,
-          receiver: saved.receiver,
-          symbol: saved.symbol,
-          amount: saved.amount,
-          scanUrl: `https://layerzeroscan.com/tx/${saved.hash}`,
-        });
-        continue;
+      const res = await fetch(`${LAYERZERO_SCAN_API}/messages/${path}`, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return;
+      const body = await res.json() as { data?: LayerZeroMessage[] };
+      for (const msg of body.data ?? []) {
+        const { pathway, guid } = msg;
+        const hash = msg.source?.tx?.txHash;
+        const status = msg.status?.name;
+        if (!hash || !isHash(hash) || (expected && hash !== expected) || !guid || !isHash(guid) || !status ||
+            pathway?.srcEid !== LAYERZERO_ABSTRACT_EID || pathway.dstEid !== LAYERZERO_ETHEREUM_EID ||
+            pathway.sender?.address?.toLowerCase() !== "0x183d6b82680189bb4db826f739cdc9527d467b25" ||
+            pathway.receiver?.address?.toLowerCase() !== "0x6d6620efa72948c5f68a3c8646d58c00d3f4a980") continue;
+        const decoded = decodeStargateTaxiPayload(msg.source?.tx?.payload);
+        const from = msg.source?.tx?.from;
+        const sender = from && isAddress(from) ? getAddress(from) : undefined;
+        if (!decoded.symbol || !decoded.amount || !decoded.receiver ||
+            (!tracked.has(decoded.receiver) && !(sender && tracked.has(sender)))) continue;
+
+        if (status === "DELIVERED") {
+          delivered.add(guid);
+          seen.delete(guid);
+        } else if (!delivered.has(guid)) {
+          seen.set(guid, {
+            guid, hash, status, sender, ...decoded,
+            statusMessage: msg.status?.message, created: msg.created,
+            scanUrl: `https://layerzeroscan.com/tx/${hash}`,
+          });
+        }
       }
     } catch {
-      /* Show local pending state */
+      // A confirmed local submission can still be displayed while indexing is unavailable.
     }
-    seen.set(saved.hash, {
-      hash: saved.hash,
-      status: "INFLIGHT",
-      statusMessage: "Submitted · waiting for LayerZero verification",
-      created: new Date(saved.createdAt).toISOString(),
-      sender: saved.sender,
-      receiver: saved.receiver,
-      symbol: saved.symbol,
-      amount: saved.amount,
-      scanUrl: `https://layerzeroscan.com/tx/${saved.hash}`,
-    });
   }
 
+  await mapPool([...tracked], 5, addr => scan(`wallet/${addr}?limit=20`));
+  const cutoff = Date.now() - 30 * 60_000;
+  await mapPool(savedTxs.slice(0, 20), 3, async saved => {
+    if (saved.createdAt < cutoff || saved.createdAt > Date.now() || seen.has(saved.guid) || delivered.has(saved.guid) ||
+        !(tracked.has(getAddress(saved.sender)) || tracked.has(getAddress(saved.receiver)))) return;
+    await scan(`tx/${saved.hash}`, saved.hash);
+    if (!seen.has(saved.guid) && !delivered.has(saved.guid)) {
+      seen.set(saved.guid, {
+        ...saved, status: "INDEXING", statusMessage: "Confirmed on Abstract. Checking LayerZero delivery.",
+        created: new Date(saved.createdAt).toISOString(),
+        scanUrl: `https://layerzeroscan.com/tx/${saved.hash}`,
+      });
+    }
+  });
   return [...seen.values()];
 }
 
-export async function finalize(provider: EIP1193Provider, hash: Hash) {
+export async function finalize(provider: EIP1193Provider, hash: Hash, signal?: AbortSignal) {
   const status = await withdrawalStatus(hash);
   if (!status.ready || status.complete)
     throw new Error("This withdrawal cannot be finalized now. Check its status again.");
+  signal?.throwIfAborted();
   const account = await requestAccount(provider);
   if (!isAddressEqual(account, status.receiver))
     throw new Error(
       `Select the receiving Ethereum account (${status.receiver.slice(0, 6)}…${status.receiver.slice(-4)}) in your browser wallet (currently ${shortAddress(account)}).`,
     );
   await selectChain(provider, mainnet, account);
-  const l1Balance = await ethereum.getBalance({ address: account });
-  if (l1Balance === 0n) {
-    throw new Error("Add ETH on Ethereum mainnet to this receiving wallet to pay the claim gas fee.");
-  }
   const wallet = createWalletClient({
     account,
     chain: mainnet,
-    transport: custom(provider, { retryCount: 0 }),
+    transport: signingTransport(provider, account, mainnet, signal),
   });
   return finalizeWithdrawal(wallet, { client: l2, hash });
 }
 
+export function verifyTransferLogs(logs: Log[], sender: Address, review: PreparedTransfer) {
+  const { token, action, amount, to, call } = review;
+  if (action === "Send" && !token.address) return;
+  const emitted = logs.filter(log => isAddressEqual(log.address, call.to));
+  if (action === "Send") {
+    const transfers = parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: emitted });
+    if (transfers.some(({ args }) => isAddressEqual(args.from, sender) &&
+        isAddressEqual(args.to, to) && args.value === amount)) return;
+  } else if (action === "Unwrap") {
+    const withdrawals = parseEventLogs({ abi: unwrapAbi, logs: emitted });
+    if (withdrawals.some(({ args }) => isAddressEqual(args.src, sender) && args.wad === amount)) return;
+  } else if (review.routeKind === "stargate") {
+    const sent = parseEventLogs({ abi: stargateOftAbi, logs: emitted }).find(({ args }) =>
+      isAddressEqual(args.fromAddress, sender) && args.dstEid === LAYERZERO_ETHEREUM_EID &&
+      args.amountSentLD === amount && review.minAmountLD !== undefined && args.amountReceivedLD >= review.minAmountLD);
+    if (sent && (token.symbol === "USDC" || token.symbol === "USDT")) {
+      return {
+        sender, receiver: to, symbol: token.symbol, guid: sent.args.guid,
+        amount: formatUnits(sent.args.amountReceivedLD, token.decimals),
+      } satisfies Omit<SavedStargateTx, "hash" | "createdAt">;
+    }
+  } else {
+    const withdrawals = parseEventLogs({ abi: nativeAbi, logs: emitted });
+    if (withdrawals.some(({ args }) => isAddressEqual(args.sender, sender) &&
+        isAddressEqual(args.receiver, to) && args.amount === amount)) return;
+  }
+  throw new Error("Receipt does not show the expected transfer. Check the explorer before retrying.");
+}
+
 export async function confirm(hash: Hash, onEthereum = false) {
-  const receipt = await (onEthereum ? ethereum : l2Read).waitForTransactionReceipt({ hash, timeout: 180_000 });
+  let expected = hash;
+  let replaced = false;
+  const receipt = await (onEthereum ? ethereum : l2Read).waitForTransactionReceipt({
+    hash, timeout: 180_000,
+    onReplaced({ reason, transaction }) {
+      // viem compares sender, nonce, recipient, input and value for repricing.
+      if (reason !== "repriced") replaced = true;
+      else expected = transaction.hash;
+    },
+  });
+  if (replaced || receipt.transactionHash.toLowerCase() !== expected.toLowerCase())
+    throw new Error("Transaction cancelled or replaced. Check the explorer before trying again.");
   if (receipt.status !== "success")
     throw new Error("Transaction reverted. Check the explorer before trying again.");
+  return receipt;
 }

@@ -35,10 +35,20 @@ describe("rate limiter", () => {
   });
 
   it("extracts client IP from proxy headers", () => {
-    expect(clientIpFromHeaders(new Headers({ "x-forwarded-for": "203.0.113.5, 10.0.0.1" }))).toBe(
+    expect(clientIpFromHeaders(new Headers({ "x-forwarded-for": "10.0.0.1, 203.0.113.5" }))).toBe(
       "203.0.113.5",
     );
     expect(clientIpFromHeaders(new Headers({ "x-real-ip": "198.51.100.9" }))).toBe("198.51.100.9");
     expect(clientIpFromHeaders(new Headers())).toBe("local");
   });
+});
+
+it("does not charge the global budget when the client has exhausted its quota", async () => {
+  const { admitRequest } = await import("./rate-limit");
+  const store = createMemoryRateLimitStore();
+  const opts = { bucket: "test", limit: 1, globalLimit: 2, windowMs: 60000, store };
+  expect((await admitRequest({ ...opts, identifier: "a" })).allowed).toBe(true);
+  expect((await admitRequest({ ...opts, identifier: "a" })).allowed).toBe(false);
+  expect((await admitRequest({ ...opts, identifier: "b" })).allowed).toBe(true);
+  expect((await admitRequest({ ...opts, identifier: "c" })).allowed).toBe(false);
 });
