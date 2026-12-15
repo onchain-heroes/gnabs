@@ -15,7 +15,6 @@ import {
   List,
   LoaderCircle,
   Pencil,
-  PieChart,
   Tag,
   X,
 } from "lucide-react";
@@ -231,7 +230,7 @@ function WalletNickname({
     return (
       <button
         type="button"
-        className="nickname-tag"
+        className="nickname-inline"
         title="Click to edit local nickname (saved in this browser)"
         onClick={() => setEditing(true)}
       >
@@ -244,13 +243,12 @@ function WalletNickname({
   return (
     <button
       type="button"
-      className="nickname-add"
+      className="icon nickname-icon-btn"
       title="Add local nickname (saved in this browser)"
       aria-label={`Add nickname for ${address}`}
       onClick={() => setEditing(true)}
     >
-      <Tag size={11} />
-      <span>Nickname</span>
+      <Tag size={12} />
     </button>
   );
 }
@@ -381,118 +379,129 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
 
   return (
     <section aria-label="Balances" aria-busy={loading}>
-      <div className="heading">
-        <h2>
-          <PieChart /> Abstract balances
-        </h2>
-        <div className="summary-meta">
-          {data && grandTotalUsd !== null && (
-            <span className="total-usd-pill" title="Estimated total USD value across checked wallets">
-              Total <strong>{formatUsd(grandTotalUsd)}</strong>
-            </span>
-          )}
-          {data && (
-            <span className="block">
-              <Box size={13} /> Block {Number(data.blockNumber).toLocaleString("en-US")}
-            </span>
-          )}
-        </div>
-      </div>
       {incomplete.length > 0 && (
         <p className="error alert" role="alert">
           <CircleAlert size={16} /> Some balances could not be read. Refresh to retry.
         </p>
       )}
-      <div className="cards">
-        {TOKENS.map((t) => {
-          const usd = formatUsd(totalUsdBySymbol[t.symbol]);
-          return (
-            <div className="card panel" key={t.symbol} data-symbol={t.symbol} title={t.name}>
-              <h3>
-                <Logo token={t} />
-                {t.symbol}
-                {t.symbol === "ETH" && <span className="chain-tag">Abstract</span>}
-              </h3>
-              <div className="amount">
-                {loading ? (
-                  <span className="skeleton" />
-                ) : data ? (
-                  <Amount value={total(t)} token={t} />
-                ) : (
-                  <span className="empty" aria-label="No balance checked">
-                    —
-                  </span>
-                )}
-              </div>
-              <div className="usd-amount">
-                {loading ? (
-                  <span className="skeleton usd-skeleton" />
-                ) : data && usd ? (
-                  usd
-                ) : (
-                  <span className="empty">—</span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
 
-      {data && hasAnyMainnetTotal && (
-        <div className="mainnet-summary-block">
-          <div className="heading">
-            <h2 className="ethereum-heading">
-              <span className="chain-dot-lg ethereum" aria-hidden="true" /> Ethereum Mainnet balances
-            </h2>
-            {grandTotalMainnetUsd !== null && (
-              <span
-                className="total-usd-pill mainnet"
-                title="Estimated total USD value on Ethereum mainnet across checked wallets"
-              >
-                Total <strong>{formatUsd(grandTotalMainnetUsd)}</strong>
+      {/* Unified Abstract summary strip */}
+      <div className="panel summary-strip">
+        <div className="strip-head">
+          <span className="chain-title abstract">
+            <i aria-hidden="true" /> Abstract
+          </span>
+          <div className="strip-right">
+            {data && grandTotalUsd !== null && (
+              <strong className="strip-total" title="Estimated total USD value on Abstract">
+                {formatUsd(grandTotalUsd)}
+              </strong>
+            )}
+            {data && (
+              <span className="block">
+                <Box size={12} /> #{Number(data.blockNumber).toLocaleString("en-US")}
               </span>
             )}
           </div>
-          <div className="cards">
+        </div>
+        <div className="stat-grid">
+          {TOKENS.map((t) => {
+            const usd = formatUsd(totalUsdBySymbol[t.symbol]);
+            const raw = total(t);
+            const isZero = raw === "0";
+            return (
+              <div
+                className={`stat-cell ${isZero ? "muted-cell" : ""}`}
+                key={t.symbol}
+                title={t.name}
+              >
+                <div className="stat-label">
+                  <Logo token={t} size={16} />
+                  <span>{t.symbol}</span>
+                </div>
+                <div className="stat-value">
+                  {loading ? (
+                    <span className="skeleton" />
+                  ) : data ? (
+                    <Amount value={raw} token={t} />
+                  ) : (
+                    <span className="empty" aria-label="No balance checked">
+                      —
+                    </span>
+                  )}
+                </div>
+                <div className="stat-usd">
+                  {loading ? (
+                    <span className="skeleton usd-skeleton" />
+                  ) : data && usd ? (
+                    usd
+                  ) : (
+                    <span className="empty">—</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Unified Ethereum Mainnet summary strip (only when wallets hold mainnet balances) */}
+      {data && hasAnyMainnetTotal && (
+        <div className="panel summary-strip mainnet-strip">
+          <div className="strip-head">
+            <span className="chain-title ethereum">
+              <i aria-hidden="true" /> Ethereum Mainnet
+            </span>
+            {grandTotalMainnetUsd !== null && (
+              <strong
+                className="strip-total ethereum"
+                title="Estimated total USD value on Ethereum mainnet"
+              >
+                {formatUsd(grandTotalMainnetUsd)}
+              </strong>
+            )}
+          </div>
+          <div className="stat-grid">
             {ETHEREUM_TOKENS.map((t) => {
+              const raw = data.mainnetTotals?.[t.symbol];
               const usd = formatUsd(mainnetTotalUsdBySymbol[t.symbol]);
+              const isZero = !raw || raw === "0";
               return (
                 <div
-                  className="card panel mainnet-card"
+                  className={`stat-cell ${isZero ? "muted-cell" : ""}`}
                   key={`eth-${t.symbol}`}
-                  data-symbol={t.symbol}
                   title={t.name}
                 >
-                  <h3>
-                    <Logo token={t} chain="ethereum" />
-                    {t.symbol}
-                    {t.symbol === "ETH" && <span className="chain-tag ethereum">Mainnet</span>}
-                  </h3>
-                  <div className="amount">
-                    <Amount value={data.mainnetTotals?.[t.symbol]} token={t} />
+                  <div className="stat-label">
+                    <Logo token={t} size={16} chain="ethereum" />
+                    <span>{t.symbol}</span>
                   </div>
-                  <div className="usd-amount">{usd ?? <span className="empty">—</span>}</div>
+                  <div className="stat-value">
+                    <Amount value={raw} token={t} />
+                  </div>
+                  <div className="stat-usd">{usd ?? <span className="empty">—</span>}</div>
                 </div>
               );
             })}
           </div>
         </div>
       )}
+
       {(loading || data) && (
         <>
           <div className="heading breakdown-heading">
             <h2>
-              <List /> Wallet breakdown
+              <List /> Wallets
             </h2>
             {data && (
               <span className="inflight-status-hint">
                 {withdrawalsQuery.isFetching ? (
                   <>
-                    <LoaderCircle size={12} className="spin" /> Checking in-flight bridges…
+                    <LoaderCircle size={12} className="spin" /> Checking bridges…
                   </>
                 ) : totalInFlight > 0 ? (
                   <span className="pill ready">
-                    <Clock size={11} /> {totalInFlight} bridge{totalInFlight === 1 ? "" : "s"} in progress
+                    <Clock size={11} /> {totalInFlight} in progress
                   </span>
                 ) : null}
               </span>
@@ -506,57 +515,74 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                     <span className="skeleton" style={{ width: 160 }} />
                   </div>
                   <div className="currency-pills">
-                    {TOKENS.map((t) => (
-                      <span className="currency-pill skeleton-pill" key={t.symbol}>
-                        <span className="skeleton" style={{ width: 64 }} />
-                      </span>
-                    ))}
+                    <span className="currency-pill skeleton-pill">
+                      <span className="skeleton" style={{ width: 72 }} />
+                    </span>
+                    <span className="currency-pill skeleton-pill">
+                      <span className="skeleton" style={{ width: 72 }} />
+                    </span>
                   </div>
                 </div>
               ))}
 
             {data?.wallets.map(({ address, agw, username, balances, mainnetBalances }) => {
               const hasWeth = Boolean(balances.WETH && BigInt(balances.WETH) > 0n);
-              const hasAnyMainnet = ETHEREUM_TOKENS.some((t) => {
+              const absNonZeroTokens = TOKENS.filter((t) => {
+                const raw = balances[t.symbol];
+                return raw !== undefined && BigInt(raw) > 0n;
+              });
+              const ethNonZeroTokens = ETHEREUM_TOKENS.filter((t) => {
                 const raw = mainnetBalances?.[t.symbol];
                 return raw !== undefined && BigInt(raw) > 0n;
               });
               const walletWithdrawals = withdrawalsForWallet(address);
               const walletStargate = stargateForWallet(address);
               const hasInFlight = walletWithdrawals.length > 0 || walletStargate.length > 0;
+              const nickname = getNickname(address);
 
               return (
                 <div className="wallet-item" key={address}>
                   <div className="wallet-top">
-                    <div className="address">
+                    <div className="wallet-identity">
                       {agw && <AgwBadge />}
+                      {nickname && (
+                        <WalletNickname
+                          address={address}
+                          value={nickname}
+                          onSave={(name) => setNickname(address, name)}
+                        />
+                      )}
+                      {username && (
+                        <a
+                          className="portal-handle"
+                          href={`https://portal.abs.xyz/profile/${address}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={`Abstract Portal profile: @${username}`}
+                        >
+                          @{username}
+                        </a>
+                      )}
                       <a
+                        className={nickname || username ? "addr-link muted" : "addr-link"}
                         href={`https://abscan.org/address/${address}`}
                         target="_blank"
                         rel="noreferrer"
                         title={address}
                       >
                         <code>{shortAddr(address)}</code>
-                        <ArrowUpRight size={13} />
+                        <ArrowUpRight size={12} />
                       </a>
-                      <CopyButton address={address} />
-                      {username && (
-                        <a
-                          className="portal-username"
-                          href={`https://portal.abs.xyz/profile/${address}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          title={`Abstract Portal username: @${username}`}
-                        >
-                          <AgwIcon size={11} />
-                          <span>@{username}</span>
-                        </a>
-                      )}
-                      <WalletNickname
-                        address={address}
-                        value={getNickname(address)}
-                        onSave={(name) => setNickname(address, name)}
-                      />
+                      <div className="wallet-tools">
+                        <CopyButton address={address} />
+                        {!nickname && (
+                          <WalletNickname
+                            address={address}
+                            value={undefined}
+                            onSave={(name) => setNickname(address, name)}
+                          />
+                        )}
+                      </div>
                     </div>
                     {onOpenBridge && (
                       <div className="wallet-actions">
@@ -574,12 +600,12 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                               })
                             }
                           >
-                            Unwrap WETH
+                            Unwrap
                           </button>
                         )}
                         <button
                           type="button"
-                          className="wallet-action-btn primary-tint"
+                          className="wallet-action-btn"
                           onClick={() =>
                             onOpenBridge({
                               wallet: address,
@@ -595,88 +621,92 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                     )}
                   </div>
 
-                  {/* Abstract balances section */}
-                  <div className="chain-section">
-                    <span className="chain-section-label abstract">
+                  {/* Abstract balances row (non-zero tokens only) */}
+                  <div className="chain-row">
+                    <span className="chain-row-label abstract">
                       <i aria-hidden="true" /> Abstract
                     </span>
                     <div className="currency-pills">
-                      {TOKENS.map((t) => {
-                        const raw = balances[t.symbol];
-                        const nonZero = raw !== undefined && BigInt(raw) > 0n;
-                        const pillUsd = formatUsd(tokenUsdValue(raw, t, data.prices?.[t.symbol]));
-                        const isWeth = t.symbol === "WETH";
-                        const isBridgeable = (BRIDGEABLE_SYMBOLS as readonly string[]).includes(t.symbol);
-                        const clickable = Boolean(onOpenBridge && (isWeth || isBridgeable));
-                        const actionHint = isWeth ? `Unwrap ${t.symbol}` : `Bridge ${t.symbol}`;
-                        const titleText = pillUsd
-                          ? `${pillUsd} · ${clickable ? actionHint : t.name}`
-                          : clickable
-                            ? `${actionHint} for ${shortAddr(address)}`
-                            : t.name;
+                      {absNonZeroTokens.length === 0 ? (
+                        <span className="chain-empty">No balances</span>
+                      ) : (
+                        absNonZeroTokens.map((t) => {
+                          const raw = balances[t.symbol];
+                          const pillUsd = formatUsd(tokenUsdValue(raw, t, data.prices?.[t.symbol]));
+                          const isWeth = t.symbol === "WETH";
+                          const isBridgeable = (BRIDGEABLE_SYMBOLS as readonly string[]).includes(
+                            t.symbol,
+                          );
+                          const clickable = Boolean(onOpenBridge && (isWeth || isBridgeable));
+                          const actionHint = isWeth ? `Unwrap ${t.symbol}` : `Bridge ${t.symbol}`;
+                          const titleText = pillUsd
+                            ? `${pillUsd} · ${clickable ? actionHint : t.name}`
+                            : clickable
+                              ? `${actionHint} for ${shortAddr(address)}`
+                              : t.name;
 
-                        if (clickable) {
+                          if (clickable) {
+                            return (
+                              <button
+                                type="button"
+                                key={t.symbol}
+                                className="currency-pill"
+                                data-symbol={t.symbol}
+                                data-usd={pillUsd ?? undefined}
+                                title={titleText}
+                                onClick={() =>
+                                  onOpenBridge?.({
+                                    wallet: address,
+                                    agw,
+                                    username: username ?? undefined,
+                                    action: isWeth ? "Unwrap" : "Bridge",
+                                    symbol: t.symbol,
+                                  })
+                                }
+                              >
+                                <Logo token={t} size={14} />
+                                <span className="pill-sym">{t.symbol}</span>
+                                <strong className="pill-amt">
+                                  <Amount value={raw} token={t} />
+                                </strong>
+                              </button>
+                            );
+                          }
+
                           return (
-                            <button
-                              type="button"
+                            <span
                               key={t.symbol}
-                              className={`currency-pill ${nonZero ? "has-balance" : "zero"}`}
+                              className="currency-pill static"
                               data-symbol={t.symbol}
                               data-usd={pillUsd ?? undefined}
                               title={titleText}
-                              onClick={() =>
-                                onOpenBridge?.({
-                                  wallet: address,
-                                  agw,
-                                  username: username ?? undefined,
-                                  action: isWeth ? "Unwrap" : "Bridge",
-                                  symbol: t.symbol,
-                                })
-                              }
                             >
-                              <Logo token={t} size={15} />
+                              <Logo token={t} size={14} />
                               <span className="pill-sym">{t.symbol}</span>
                               <strong className="pill-amt">
                                 <Amount value={raw} token={t} />
                               </strong>
-                            </button>
+                            </span>
                           );
-                        }
-
-                        return (
-                          <span
-                            key={t.symbol}
-                            className={`currency-pill static ${nonZero ? "has-balance" : "zero"}`}
-                            data-symbol={t.symbol}
-                            data-usd={pillUsd ?? undefined}
-                            title={titleText}
-                          >
-                            <Logo token={t} size={15} />
-                            <span className="pill-sym">{t.symbol}</span>
-                            <strong className="pill-amt">
-                              <Amount value={raw} token={t} />
-                            </strong>
-                          </span>
-                        );
-                      })}
+                        })
+                      )}
                     </div>
                   </div>
 
-                  {/* Ethereum mainnet section (separate from Abstract) */}
-                  {hasAnyMainnet && (
-                    <div className="chain-section ethereum-section">
-                      <span className="chain-section-label ethereum">
-                        <i aria-hidden="true" /> Ethereum Mainnet
+                  {/* Ethereum mainnet row (non-zero tokens only, separate from Abstract) */}
+                  {ethNonZeroTokens.length > 0 && (
+                    <div className="chain-row">
+                      <span className="chain-row-label ethereum">
+                        <i aria-hidden="true" /> Ethereum
                       </span>
                       <div className="currency-pills">
-                        {ETHEREUM_TOKENS.map((t) => {
+                        {ethNonZeroTokens.map((t) => {
                           const raw = mainnetBalances?.[t.symbol];
-                          const nonZero = raw !== undefined && BigInt(raw) > 0n;
                           const pillUsd = formatUsd(tokenUsdValue(raw, t, data.prices?.[t.symbol]));
                           return (
                             <a
                               key={`eth-${t.symbol}`}
-                              className={`currency-pill mainnet-pill ${nonZero ? "has-balance" : "zero"}`}
+                              className="currency-pill mainnet-pill"
                               href={`https://etherscan.io/address/${address}`}
                               target="_blank"
                               rel="noreferrer"
@@ -684,7 +714,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                               data-usd={pillUsd ?? undefined}
                               title={`${t.name}${pillUsd ? ` (${pillUsd})` : ""} — view on Etherscan`}
                             >
-                              <Logo token={t} size={15} chain="ethereum" />
+                              <Logo token={t} size={14} chain="ethereum" />
                               <span className="pill-sym">{t.symbol}</span>
                               <strong className="pill-amt">
                                 <Amount value={raw} token={t} />
