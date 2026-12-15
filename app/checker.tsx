@@ -11,11 +11,13 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Trophy,
   Wallet,
   X,
 } from "lucide-react";
 import type { Address } from "viem";
 import { ConnectWallet } from "./connect-wallet";
+import { Leaderboard } from "./leaderboard/leaderboard";
 import { CopyButton, Results } from "./results";
 import type { BalancesResponse } from "@/lib/balances";
 import { parseAddresses } from "@/lib/parse";
@@ -141,6 +143,10 @@ export function Checker() {
           <span className="network">
             <i /> Abstract Mainnet
           </span>
+          <a href="/leaderboard" className="bridge-link">
+            <Trophy size={14} />
+            Leaderboard
+          </a>
           <a href="/bridge" className="bridge-link">
             <ArrowLeftRight size={14} />
             Bridge
@@ -299,6 +305,7 @@ export function Checker() {
             </div>
           )}
           <Results data={data} loading={loading} count={count} />
+          {state.kind === "idle" && <Leaderboard preview />}
         </div>
       </main>
     </>

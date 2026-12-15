@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Transfers } from "./transfers";
 import "./bridge.css";
@@ -24,10 +25,20 @@ export default function BridgePage() {
             <h1>
               Move funds<span>.</span>
             </h1>
-            <p>From Abstract to Ethereum mainnet.</p>
+            <p>Unwrap WETH, bridge ETH / USDC / USDT to Ethereum, and finalize withdrawals.</p>
           </div>
         </div>
-        <Transfers />
+        <Suspense
+          fallback={
+            <div className="wrap content">
+              <div className="panel transfer" role="status">
+                Loading bridge…
+              </div>
+            </div>
+          }
+        >
+          <Transfers />
+        </Suspense>
       </main>
     </>
   );
