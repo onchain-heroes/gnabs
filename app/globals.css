@@ -532,17 +532,17 @@ footer strong { font-weight: 560; color: #d5dde8; }
 
 @media (max-width: 599px) {
   .bar { gap: 10px; }
-  .connect .secondary { padding-inline: 9px; }
+  .bridge-link { font-size: 12px; white-space: nowrap; }
+  .connect .secondary { padding-inline: 8px; font-size: 12px; white-space: nowrap; }
   .actions:has(.cancel) .primary { width: 100%; }
   tbody tr:has(.skeleton) { min-height: 112px; }
   td:has(.skeleton) { align-self: center; }
 }
-@media (max-width: 375px) {
-  .bridge-link svg, .connect .secondary svg:last-child { display: none; }
+@media (max-width: 480px) {
+  .bridge-link svg, .connect .secondary svg:last-child, .brand-divider, .och-header-logo { display: none; }
   .bar { gap: 8px; }
   .brand-group { gap: 7px; }
-  .brand-divider, .och-header-logo { height: 18px; }
-  .brand { font-size: 17px; gap: 5px; }
+  .brand { font-size: 16px; gap: 5px; }
   .primary { width: 100%; }
   .toolbar { padding: 8px 10px; gap: 5px; }
   .toolbar .secondary { padding: 0 7px; }

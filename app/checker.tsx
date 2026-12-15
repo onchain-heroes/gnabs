@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -11,12 +12,14 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Trophy,
   Wallet,
   X,
 } from "lucide-react";
 import type { Address } from "viem";
 import { BridgeModal, type BridgeModalRequest } from "./bridge/bridge-modal";
 import { ConnectWallet } from "./connect-wallet";
+import { Leaderboard } from "./leaderboard/leaderboard";
 import { CopyButton, Results } from "./results";
 import type { BalancesResponse } from "@/lib/balances";
 import { parseAddresses } from "@/lib/parse";
@@ -138,10 +141,10 @@ export function Checker() {
       <header>
         <div className="wrap bar">
           <div className="brand-group">
-            <a className="brand" href="/" aria-label="gnabs home">
+            <Link className="brand" href="/" aria-label="gnabs home">
               <img src="/icon.svg" alt="" width={22} height={22} />
               gnabs
-            </a>
+            </Link>
             <span className="brand-divider" aria-hidden="true" />
             <img
               className="och-header-logo"
@@ -154,6 +157,10 @@ export function Checker() {
           <span className="network">
             <i /> Abstract Mainnet
           </span>
+          <Link href="/leaderboard" className="bridge-link">
+            <Trophy size={14} />
+            Leaderboard
+          </Link>
           <button
             type="button"
             className="bridge-link"
@@ -325,6 +332,7 @@ export function Checker() {
             refreshKey={bridgeRefreshKey}
             onOpenBridge={(req) => setBridgeModal(req)}
           />
+          {state.kind === "idle" && <Leaderboard preview />}
         </div>
       </main>
       <BridgeModal

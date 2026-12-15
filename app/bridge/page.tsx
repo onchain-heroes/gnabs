@@ -1,4 +1,6 @@
-import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
+import { Suspense } from "react";
+import { ArrowLeft, Trophy } from "lucide-react";
 import { Transfers } from "./transfers";
 import "./bridge.css";
 
@@ -10,10 +12,10 @@ export default function BridgePage() {
       <header>
         <div className="wrap bar">
           <div className="brand-group">
-            <a className="brand" href="/">
+            <Link className="brand" href="/">
               <img src="/icon.svg" alt="" width={22} height={22} />
               gnabs
-            </a>
+            </Link>
             <span className="brand-divider" aria-hidden="true" />
             <img
               className="och-header-logo"
@@ -23,9 +25,12 @@ export default function BridgePage() {
               height={24}
             />
           </div>
-          <a className="bridge-link" href="/">
+          <Link className="bridge-link" href="/leaderboard">
+            <Trophy size={14} /> Leaderboard
+          </Link>
+          <Link className="bridge-link" href="/">
             <ArrowLeft size={14} /> Balance checker
-          </a>
+          </Link>
         </div>
       </header>
       <main>
@@ -34,10 +39,20 @@ export default function BridgePage() {
             <h1>
               Move funds<span>.</span>
             </h1>
-            <p>From Abstract to Ethereum mainnet.</p>
+            <p>Unwrap WETH, bridge ETH / USDC / USDT to Ethereum, and finalize withdrawals.</p>
           </div>
         </div>
-        <Transfers />
+        <Suspense
+          fallback={
+            <div className="wrap content">
+              <div className="panel transfer" role="status">
+                Loading bridge…
+              </div>
+            </div>
+          }
+        >
+          <Transfers />
+        </Suspense>
       </main>
     </>
   );
