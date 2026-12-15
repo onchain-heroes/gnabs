@@ -1,13 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  ArrowRight,
+  CircleAlert,
+  Clipboard,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Wallet,
+  X,
+} from "lucide-react";
 import type { Address } from "viem";
 import { ConnectWallet } from "./connect-wallet";
+import { CopyButton, Results } from "./results";
 import type { BalancesResponse } from "@/lib/balances";
-import { formatAmount } from "@/lib/format";
 import { parseAddresses } from "@/lib/parse";
-import { MAX_WALLETS, TOKENS } from "@/lib/tokens";
+import { MAX_WALLETS } from "@/lib/tokens";
 
 type State =
   | { kind: "idle" }
@@ -15,203 +26,276 @@ type State =
   | { kind: "error"; message: string }
   | { kind: "done"; data: BalancesResponse };
 
-const EXPLORER = "https://abscan.org/address/";
-
-function short(a: string) {
-  return `${a.slice(0, 6)}…${a.slice(-4)}`;
+function initialRows(query: string) {
+  const rows = query.split(",").filter(Boolean);
+  return rows.length ? rows : [""];
 }
 
 export function Checker() {
   const router = useRouter();
   const pathname = usePathname();
-  const params = useSearchParams();
-  const fromUrl = params.get("a") ?? "";
-
-  const [rows, setRows] = useState<string[]>(() => {
-    const initial = fromUrl.split(",").filter(Boolean);
-    return initial.length > 0 ? initial : [""];
-  });
-  const [showInvalid, setShowInvalid] = useState(false);
+  const fromUrl = useSearchParams().get("a") ?? "";
+  const [rows, setRows] = useState(() => initialRows(fromUrl));
+  const [editing, setEditing] = useState(!fromUrl);
+  const [warning, setWarning] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
+  const request = useRef<AbortController | null>(null);
+  const inputs = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (addresses: string[]) => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setState({ kind: "loading" });
     try {
       const qs = addresses.map((a) => `address=${a}`).join("&");
-      const res = await fetch(`/api/balances?${qs}`);
+      const res = await fetch(`/api/balances?${qs}`, { signal: controller.signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
       setState({ kind: "done", data: body as BalancesResponse });
     } catch (e) {
-      setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+      if (!controller.signal.aborted) {
+        setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+      }
     }
   }, []);
 
-  // Load whenever the shareable ?a= list changes.
+  const validate = useCallback((list: string[]) => {
+    const { addresses, invalid, tooMany } = parseAddresses(list.join("\n"));
+    if (invalid.length) setWarning("Fix the highlighted wallet addresses.");
+    else if (tooMany) setWarning(`Check up to ${MAX_WALLETS} wallets at a time.`);
+    else if (!addresses.length) setWarning("Enter a wallet address or connect a wallet.");
+    else {
+      setWarning("");
+      return addresses;
+    }
+    setEditing(true);
+  }, []);
+
   useEffect(() => {
-    const { addresses } = parseAddresses(fromUrl);
-    if (addresses.length > 0) void load(addresses);
-  }, [fromUrl, load]);
+    const initial = initialRows(fromUrl);
+    setRows(initial);
+    setEditing(!fromUrl);
+    setWarning("");
+    setState({ kind: "idle" });
+    if (fromUrl) {
+      const addresses = validate(initial);
+      if (addresses) {
+        setRows(addresses);
+        void load(addresses);
+      }
+    }
+    return () => request.current?.abort();
+  }, [fromUrl, load, validate]);
 
   function run(list: string[]) {
-    const { addresses, invalid, tooMany } = parseAddresses(list.join("\n"));
-    if (invalid.length > 0) {
-      setShowInvalid(true);
-      setState({ kind: "error", message: "Fix the highlighted address before checking." });
-      return;
-    }
-    setShowInvalid(false);
-    if (tooMany) {
-      setState({ kind: "error", message: `At most ${MAX_WALLETS} wallets at a time.` });
-      return;
-    }
-    if (addresses.length === 0) {
-      setState({ kind: "error", message: "Enter at least one wallet address." });
-      return;
-    }
+    const addresses = validate(list);
+    if (!addresses) return;
     const next = addresses.join(",");
+    setEditing(false);
+    setRows(addresses);
     if (next === fromUrl) void load(addresses);
-    else router.replace(`${pathname}?a=${next}`, { scroll: false });
+    else {
+      request.current?.abort();
+      setState({ kind: "loading" });
+      router.replace(`${pathname}?a=${next}`, { scroll: false });
+    }
   }
 
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    run(rows);
-  }
-
-  /** Replace row i; pasting several addresses into one input spreads them over new rows. */
   function setRow(i: number, value: string) {
     const parts = value.split(/[\s,;]+/).filter(Boolean);
-    setRows((r) => {
-      if (parts.length <= 1) return r.map((v, j) => (j === i ? value : v));
-      return [...r.slice(0, i), ...parts, ...r.slice(i + 1)];
-    });
-  }
-
-  function addRow() {
-    setRows((r) => [...r, ""]);
-  }
-
-  function removeRow(i: number) {
-    setRows((r) => (r.length === 1 ? [""] : r.filter((_, j) => j !== i)));
-  }
-
-  // A connected wallet fills the first empty input (or a new one) and is checked right away.
-  function addConnected(added: Address[]) {
-    const filled = rows.filter((v) => v.trim() !== "");
-    const merged = parseAddresses([...filled, ...added].join("\n"));
-    const next = [...merged.addresses, ...merged.invalid];
+    const next = [...rows.slice(0, i), ...(parts.length > 1 ? parts : [value]), ...rows.slice(i + 1)];
     setRows(next);
-    run(next);
+    if (warning && next.some(Boolean)) validate(next);
+    else setWarning("");
   }
 
-  const rowInvalid = (v: string) => showInvalid && v.trim() !== "" && parseAddresses(v).invalid.length > 0;
+  async function paste(i: number) {
+    try {
+      setRow(i, await navigator.clipboard.readText());
+    } catch {
+      setWarning("Clipboard unavailable. Paste directly into the address field.");
+    }
+  }
 
+  function addConnected(added: Address[]) {
+    const list = [...rows.filter((v) => v.trim()), ...added];
+    setRows(list);
+    run(list);
+  }
+
+  const loading = state.kind === "loading";
   const data = state.kind === "done" ? state.data : null;
-  const multi = (data?.wallets.length ?? 0) > 1;
+  const checked = useMemo(() => parseAddresses(fromUrl).addresses, [fromUrl]);
+  const count = loading && !editing ? rows.length : (data?.wallets.length ?? checked.length);
 
   return (
     <>
-      <form onSubmit={submit}>
-        <div className="rows">
-          {rows.map((value, i) => (
-            <div className="row" key={i}>
-              <input
-                value={value}
-                onChange={(e) => setRow(i, e.target.value)}
-                placeholder="0x… wallet address"
-                spellCheck={false}
-                autoComplete="off"
-                aria-label={`Wallet ${i + 1}`}
-                aria-invalid={rowInvalid(value)}
-                className={rowInvalid(value) ? "invalid" : undefined}
-                autoFocus={i === 0 && !fromUrl}
-              />
-              {(rows.length > 1 || value !== "") && (
-                <button
-                  type="button"
-                  className="icon"
-                  onClick={() => removeRow(i)}
-                  aria-label={`Remove wallet ${i + 1}`}
-                  title="Remove"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          ))}
-          {rows.length < MAX_WALLETS && (
-            <button type="button" className="link" onClick={addRow}>
-              + Add wallet
-            </button>
-          )}
-        </div>
-        <div className="actions">
-          <button type="submit" disabled={state.kind === "loading"}>
-            {state.kind === "loading" ? "Checking…" : "Check balances"}
-          </button>
+      <header>
+        <div className="wrap bar">
+          <a className="brand" href="/" aria-label="gnabs home">
+            <img src="/icon.svg" alt="" width={32} height={32} />
+            gnabs
+          </a>
+          <span className="network">
+            <i /> Abstract Mainnet
+          </span>
           <ConnectWallet onAddresses={addConnected} />
         </div>
-      </form>
-
-      {state.kind === "error" && <p className="error">{state.message}</p>}
-
-      {data && (
-        <section>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Wallet</th>
-                  {TOKENS.map((t) => (
-                    <th key={t.symbol} className="num" title={t.name}>
-                      {t.symbol}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.wallets.map((w) => (
-                  <tr key={w.address}>
-                    <td>
-                      <a href={EXPLORER + w.address} target="_blank" rel="noreferrer" title={w.address}>
-                        <code>{short(w.address)}</code>
-                      </a>
-                    </td>
-                    {TOKENS.map((t) => (
-                      <td key={t.symbol} className="num">
-                        {w.balances[t.symbol] === undefined ? (
-                          <span className="error" title="Lookup failed">
-                            error
-                          </span>
-                        ) : (
-                          formatAmount(w.balances[t.symbol], t.decimals)
-                        )}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-              {multi && (
-                <tfoot>
-                  <tr>
-                    <td>Total ({data.wallets.length} wallets)</td>
-                    {TOKENS.map((t) => (
-                      <td key={t.symbol} className="num">
-                        {formatAmount(data.totals[t.symbol], t.decimals)}
-                      </td>
-                    ))}
-                  </tr>
-                </tfoot>
-              )}
-            </table>
+      </header>
+      <main>
+        <div className="hero">
+          <div className="wrap">
+            <h1>
+              Balance checker<span>.</span>
+            </h1>
+            <p>See what you still have on Abstract.</p>
           </div>
-          <p className="muted small">
-            Abstract mainnet, block {Number(data.blockNumber).toLocaleString("en-US")}. USDC is
-            Stargate-bridged USDC.e. Share this page&apos;s URL to show the same wallets.
-          </p>
-        </section>
-      )}
+        </div>
+        <div className="wrap content">
+          {editing ? (
+            <form
+              className="panel"
+              onSubmit={(e) => {
+                e.preventDefault();
+                run(rows);
+              }}
+            >
+              <div className="heading">
+                <h2>
+                  <Wallet /> Wallet addresses
+                </h2>
+                <span className="limit">
+                  {rows.length} / {MAX_WALLETS}
+                </span>
+              </div>
+              <div className="rows" ref={inputs}>
+                {rows.map((value, i) => (
+                  <div className="row" key={i}>
+                    <span className="index">{String(i + 1).padStart(2, "0")}</span>
+                    <input
+                      value={value}
+                      onChange={(e) => setRow(i, e.target.value)}
+                      onPaste={(e) => {
+                        const text = e.clipboardData.getData("text");
+                        if (/\S[\s,;]+\S/.test(text)) {
+                          e.preventDefault();
+                          setRow(i, text);
+                        }
+                      }}
+                      placeholder="Paste one or more addresses"
+                      spellCheck={false}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      aria-label={`Wallet ${i + 1}`}
+                      aria-invalid={!!warning && parseAddresses(value).invalid.length > 0}
+                    />
+                    {!value && (
+                      <button
+                        type="button"
+                        className="paste"
+                        onClick={() => paste(i)}
+                        aria-label={`Paste wallet ${i + 1}`}
+                      >
+                        <Clipboard size={15} />
+                        <span>Paste</span>
+                      </button>
+                    )}
+                    {(rows.length > 1 || value !== "") && (
+                      <button
+                        type="button"
+                        className="icon remove"
+                        aria-label={`Remove wallet ${i + 1}`}
+                        onClick={() => {
+                          const next = rows.length === 1 ? [""] : rows.filter((_, j) => j !== i);
+                          setRows(next);
+                          if (warning && next.some(Boolean)) validate(next);
+                          else setWarning("");
+                        }}
+                      >
+                        <X size={18} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {warning && (
+                <p className="error" role="alert">
+                  <CircleAlert size={16} />
+                  {warning}
+                </p>
+              )}
+              <div className="actions">
+                {rows.length < MAX_WALLETS && (
+                  <button
+                    type="button"
+                    className="add"
+                    onClick={() => {
+                      setRows([...rows, ""]);
+                      requestAnimationFrame(() =>
+                        inputs.current?.querySelector<HTMLInputElement>(".row:last-child input")?.focus(),
+                      );
+                    }}
+                  >
+                    <Plus size={18} /> Add wallet
+                  </button>
+                )}
+                {state.kind !== "idle" && (
+                  <button
+                    type="button"
+                    className="cancel"
+                    onClick={() => {
+                      setRows(checked);
+                      setWarning("");
+                      setEditing(false);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button type="submit" className="primary" disabled={loading}>
+                  {loading ? (
+                    <>
+                      Checking… <LoaderCircle className="spin" />
+                    </>
+                  ) : (
+                    <>
+                      Check balances <ArrowRight />
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="panel toolbar">
+              <h2>
+                <Wallet /> {count} {count === 1 ? "wallet" : "wallets"}
+              </h2>
+              <button className="secondary edit" onClick={() => setEditing(true)}>
+                <Pencil size={15} /> Edit<span> wallets</span>
+              </button>
+              <button
+                className="secondary refresh"
+                aria-label="Refresh balances"
+                title="Refresh balances"
+                disabled={loading}
+                onClick={() => load(checked)}
+              >
+                <RefreshCw size={16} className={loading ? "spin" : ""} />
+              </button>
+              <CopyButton />
+            </div>
+          )}
+          {state.kind === "error" && (
+            <div className="error alert" role="alert">
+              <CircleAlert size={18} />
+              {state.message}
+              <button onClick={() => load(checked)}>Try again</button>
+            </div>
+          )}
+          <Results data={data} loading={loading} count={count} />
+        </div>
+      </main>
     </>
   );
 }

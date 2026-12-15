@@ -1,18 +1,33 @@
 import { Suspense } from "react";
+import { ExternalLink, Megaphone } from "lucide-react";
 import { Checker } from "./checker";
 
 export default function Page() {
   return (
-    <main>
-      <header>
-        <h1>Abstract balance checker</h1>
-        <p className="muted">
-          Add one or more wallets, by address or by connecting, to see their ETH, WETH, USDC and PENGU on Abstract.
-        </p>
-      </header>
-      <Suspense>
+    <>
+      <a
+        className="notice"
+        href="https://x.com/AbstractChain/status/2132610390798590071"
+        target="_blank"
+        rel="noreferrer"
+      >
+        <Megaphone size={16} /> Abstract is shutting down <ExternalLink size={14} />
+      </a>
+      <Suspense
+        fallback={
+          <div className="startup" role="status">
+            Loading wallets…
+          </div>
+        }
+      >
         <Checker />
       </Suspense>
-    </main>
+      <footer className="wrap">
+        <img src="/onchain-heroes.png" alt="" width={130} height={40} />
+        <span>
+          Created by the <strong>Onchain Heroes</strong> team
+        </span>
+      </footer>
+    </>
   );
 }

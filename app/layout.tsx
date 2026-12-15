@@ -1,10 +1,17 @@
 import type { Metadata } from "next";
+import "@fontsource-variable/geist";
 import "./globals.css";
 import { Providers } from "./providers";
 
+const title = "gnabs — Abstract Wallet Balance Checker";
+const description =
+  "See what you still have on Abstract. Check ETH, WETH, USDC.e and PENGU balances across up to 50 wallets and share the results.";
+
 export const metadata: Metadata = {
-  title: "Abstract balance checker",
-  description: "Check ETH, WETH, USDC and PENGU balances for any Abstract wallet.",
+  title,
+  description,
+  openGraph: { title, description, type: "website", siteName: "gnabs" },
+  twitter: { card: "summary_large_image", title, description },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

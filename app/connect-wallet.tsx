@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Wallet } from "lucide-react";
 import type { Address } from "viem";
 import { useConnect, useDisconnect, type Connector } from "wagmi";
 
@@ -74,8 +75,8 @@ export function ConnectWallet({ onAddresses }: { onAddresses: (a: Address[]) => 
 
   return (
     <div className="connect" ref={ref}>
-      <button type="button" className="secondary" onClick={() => setOpen((o) => !o)}>
-        Connect wallet
+      <button type="button" className="secondary" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Wallet size={17} /> Connect wallet <ChevronDown size={15} />
       </button>
       {open && (
         <div className="menu" role="menu">
@@ -89,14 +90,18 @@ export function ConnectWallet({ onAddresses }: { onAddresses: (a: Address[]) => 
               disabled={pending !== null}
               onClick={() => connect(c)}
             >
-              {c.icon ? <img src={c.icon} alt="" width={20} height={20} /> : <span className="icon-ph" />}
+              {c.icon ? <img src={c.icon} alt="" width={20} height={20} /> : <Wallet size={20} />}
               <span>{pending === c.uid ? "Connecting…" : label(c)}</span>
             </button>
           ))}
           {list.length === 1 && (
             <p className="muted small">No browser wallet found. Install Rabby or MetaMask to use one.</p>
           )}
-          {error && <p className="error small">{error}</p>}
+          {error && (
+            <p role="alert" className="error small">
+              {error}
+            </p>
+          )}
         </div>
       )}
     </div>

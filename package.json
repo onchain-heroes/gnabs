@@ -16,7 +16,9 @@
   "dependencies": {
     "@abstract-foundation/agw-client": "^1.12.3",
     "@abstract-foundation/agw-react": "^1.13.0",
+    "@fontsource-variable/geist": "^5.3.1",
     "@tanstack/react-query": "^5.108.7",
+    "lucide-react": "^1.92.0",
     "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
