@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ArrowLeft, ArrowLeftRight } from "lucide-react";
 import { Leaderboard } from "./leaderboard";
 
@@ -12,16 +13,16 @@ export default function LeaderboardPage() {
     <>
       <header>
         <div className="wrap bar">
-          <a className="brand" href="/">
+          <Link className="brand" href="/">
             <img src="/icon.svg" alt="" width={22} height={22} />
             gnabs
-          </a>
-          <a className="bridge-link" href="/">
+          </Link>
+          <Link className="bridge-link" href="/">
             <ArrowLeft size={14} /> Checker
-          </a>
-          <a className="bridge-link" href="/bridge">
+          </Link>
+          <Link className="bridge-link" href="/bridge">
             <ArrowLeftRight size={14} /> Bridge
-          </a>
+          </Link>
         </div>
       </header>
       <main>

@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -21,6 +23,13 @@ const TOKEN_META: ReadonlyArray<{ symbol: LeaderboardSymbol; label: string; icon
   { symbol: "USDT", label: "USDT", icon: "/tokens/usdt.svg" },
   { symbol: "PENGU", label: "PENGU", icon: "/tokens/pengu.png" },
 ];
+
+async function fetchLeaderboard(force = false): Promise<LeaderboardResponse> {
+  const res = await fetch(force ? "/api/leaderboard?refresh=1" : "/api/leaderboard");
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
+  return body as LeaderboardResponse;
+}
 
 function fmtCompact(n: number, sym: LeaderboardSymbol) {
   if (n < 0.0001) return "—";
@@ -137,36 +146,44 @@ function HolderCell({ entry }: { entry: LeaderboardEntry }) {
 }
 
 export function Leaderboard({ preview = false }: { preview?: boolean }) {
+  const queryClient = useQueryClient();
   const [includeContracts, setIncludeContracts] = useState(false);
   const [query, setQuery] = useState("");
-  const [data, setData] = useState<LeaderboardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
 
-  const load = useCallback(async (contracts: boolean, refresh = false) => {
-    setLoading(true);
-    setError("");
+  // Single shared query across `/` preview, `/leaderboard`, and both filter tabs (0 calls on tab switch or nav!)
+  const { data, isPending, error } = useQuery({
+    queryKey: ["leaderboard"],
+    queryFn: () => fetchLeaderboard(false),
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+  });
+
+  async function handleRefresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshError("");
     try {
-      const qs = new URLSearchParams();
-      if (contracts) qs.set("contracts", "1");
-      if (refresh) qs.set("refresh", "1");
-      const res = await fetch(`/api/leaderboard${qs.size ? `?${qs}` : ""}`);
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
-      setData(body as LeaderboardResponse);
+      const fresh = await fetchLeaderboard(true);
+      queryClient.setQueryData(["leaderboard"], fresh);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setRefreshError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
-  }, []);
+  }
 
-  useEffect(() => {
-    void load(includeContracts);
-  }, [includeContracts, load]);
+  const activeGroup = useMemo(() => {
+    if (!data) return null;
+    if (data.groups) return includeContracts ? data.groups.all : data.groups.users;
+    return { totals: data.totals, entries: data.entries };
+  }, [data, includeContracts]);
 
   const filtered = useMemo(() => {
-    const entries = data?.entries ?? [];
+    const entries = activeGroup?.entries ?? [];
     const q = query.trim().toLowerCase();
     const list = q
       ? entries.filter((e) => {
@@ -180,7 +197,11 @@ export function Leaderboard({ preview = false }: { preview?: boolean }) {
         })
       : entries;
     return preview ? list.slice(0, 10) : list;
-  }, [data, query, preview]);
+  }, [activeGroup, query, preview]);
+
+  const loading = isPending && !data;
+  const errMsg = refreshError || (error instanceof Error ? error.message : "");
+  const totals = activeGroup?.totals;
 
   return (
     <section aria-label="Top Abstract holders leaderboard">
@@ -189,9 +210,9 @@ export function Leaderboard({ preview = false }: { preview?: boolean }) {
           <h2>
             <Trophy /> Top remaining holders
           </h2>
-          <a className="bridge-link" href="/leaderboard">
+          <Link className="bridge-link" href="/leaderboard">
             View top 100 <ArrowRight size={13} />
-          </a>
+          </Link>
         </div>
       )}
 
@@ -199,29 +220,25 @@ export function Leaderboard({ preview = false }: { preview?: boolean }) {
         <div className="lb-summary">
           <div className="lb-stat accent">
             <span>Top 100 remaining</span>
-            <strong>{data ? fmtEth(data.totals.ethValue) : "—"}</strong>
-            <small>{data ? fmtUsd(data.totals.usdValue) : "Loading…"}</small>
+            <strong>{totals ? fmtEth(totals.ethValue) : "—"}</strong>
+            <small>{totals ? fmtUsd(totals.usdValue) : "Loading…"}</small>
           </div>
           <div className="lb-stat">
             <span>ETH + WETH</span>
-            <strong>
-              {data ? fmtEth(data.totals.tokens.ETH + data.totals.tokens.WETH) : "—"}
-            </strong>
+            <strong>{totals ? fmtEth(totals.tokens.ETH + totals.tokens.WETH) : "—"}</strong>
             <small>
               {data ? `ETH $${data.prices.ETH.toLocaleString("en-US", { maximumFractionDigits: 0 })}` : "—"}
             </small>
           </div>
           <div className="lb-stat">
             <span>USDC.e + USDT</span>
-            <strong>
-              {data ? fmtUsd(data.totals.tokens.USDC + data.totals.tokens.USDT) : "—"}
-            </strong>
+            <strong>{totals ? fmtUsd(totals.tokens.USDC + totals.tokens.USDT) : "—"}</strong>
             <small>Stables remaining</small>
           </div>
           <div className="lb-stat">
             <span>PENGU</span>
-            <strong>{data ? fmtCompact(data.totals.tokens.PENGU, "PENGU") : "—"}</strong>
-            <small>{data ? fmtUsd(data.totals.tokens.PENGU * data.prices.PENGU) : "—"}</small>
+            <strong>{totals ? fmtCompact(totals.tokens.PENGU, "PENGU") : "—"}</strong>
+            <small>{totals && data ? fmtUsd(totals.tokens.PENGU * data.prices.PENGU) : "—"}</small>
           </div>
         </div>
       )}
@@ -262,21 +279,21 @@ export function Leaderboard({ preview = false }: { preview?: boolean }) {
             <button
               type="button"
               className="secondary"
-              disabled={loading}
-              onClick={() => load(includeContracts, true)}
-              title="Refresh live onchain balances"
+              disabled={loading || refreshing}
+              onClick={handleRefresh}
+              title="Refresh live onchain balances (cached 20s min)"
             >
-              <RefreshCw size={13} className={loading ? "spin" : ""} /> Refresh
+              <RefreshCw size={13} className={loading || refreshing ? "spin" : ""} /> Refresh
             </button>
           </div>
         </div>
       )}
 
-      {error && (
+      {errMsg && (
         <div className="error alert" role="alert">
           <CircleAlert size={15} />
-          {error}
-          <button type="button" onClick={() => load(includeContracts, true)}>
+          {errMsg}
+          <button type="button" onClick={handleRefresh}>
             Try again
           </button>
         </div>
@@ -358,23 +375,23 @@ export function Leaderboard({ preview = false }: { preview?: boolean }) {
           </div>
         )}
 
-        {preview && data && data.entries.length > 0 && (
+        {preview && activeGroup && activeGroup.entries.length > 0 && (
           <div className="lb-footer-bar">
             <span>
-              Top 100 hold <strong>{fmtEth(data.totals.ethValue)}</strong> ({fmtUsd(data.totals.usdValue)})
-              across ETH, WETH, USDC.e, USDT &amp; PENGU
+              Top 100 hold <strong>{fmtEth(activeGroup.totals.ethValue)}</strong> (
+              {fmtUsd(activeGroup.totals.usdValue)}) across ETH, WETH, USDC.e, USDT &amp; PENGU
             </span>
-            <a className="bridge-link" href="/leaderboard">
-              All {data.entries.length} <ArrowRight size={13} />
-            </a>
+            <Link className="bridge-link" href="/leaderboard">
+              All {activeGroup.entries.length} <ArrowRight size={13} />
+            </Link>
           </div>
         )}
       </div>
 
       {!preview && (
         <p className="note">
-          Live balances read directly from Abstract mainnet RPC; ranked by total ETH value using live DefiLlama
-          prices. Profiles enriched from Abstract Portal &amp; Web3.bio.
+          Live balances read in a single Multicall3 batch from Abstract mainnet RPC (cached 60s); ranked by total
+          ETH value using live DefiLlama prices. Profiles pre-indexed from Abstract Portal &amp; Web3.bio.
         </p>
       )}
     </section>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAddress } from "viem";
+import { SEED_PROFILES } from "./leaderboard-profiles";
 import { LEADERBOARD_SEEDS } from "./leaderboard-seeds";
 import { LEADERBOARD_TOKENS } from "./leaderboard";
 
@@ -20,6 +21,16 @@ describe("leaderboard configuration", () => {
       const key = s.address.toLowerCase();
       expect(seen.has(key)).toBe(false);
       seen.add(key);
+    }
+  });
+
+  it("pre-bakes valid lowercase-keyed seed profiles for seeded wallets", () => {
+    const seedKeys = new Set(LEADERBOARD_SEEDS.map((s) => s.address.toLowerCase()));
+    const profileKeys = Object.keys(SEED_PROFILES);
+    expect(profileKeys.length).toBeGreaterThan(0);
+    for (const key of profileKeys) {
+      expect(key).toBe(key.toLowerCase());
+      expect(seedKeys.has(key)).toBe(true);
     }
   });
 });

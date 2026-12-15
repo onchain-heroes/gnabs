@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { Suspense } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Trophy } from "lucide-react";
 import { Transfers } from "./transfers";
 import "./bridge.css";
 
@@ -10,13 +11,16 @@ export default function BridgePage() {
     <>
       <header>
         <div className="wrap bar">
-          <a className="brand" href="/">
+          <Link className="brand" href="/">
             <img src="/icon.svg" alt="" width={22} height={22} />
             gnabs
-          </a>
-          <a className="bridge-link" href="/">
+          </Link>
+          <Link className="bridge-link" href="/leaderboard">
+            <Trophy size={14} /> Leaderboard
+          </Link>
+          <Link className="bridge-link" href="/">
             <ArrowLeft size={14} /> Balance checker
-          </a>
+          </Link>
         </div>
       </header>
       <main>

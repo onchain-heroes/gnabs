@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -136,21 +137,21 @@ export function Checker() {
     <>
       <header>
         <div className="wrap bar">
-          <a className="brand" href="/" aria-label="gnabs home">
+          <Link className="brand" href="/" aria-label="gnabs home">
             <img src="/icon.svg" alt="" width={22} height={22} />
             gnabs
-          </a>
+          </Link>
           <span className="network">
             <i /> Abstract Mainnet
           </span>
-          <a href="/leaderboard" className="bridge-link">
+          <Link href="/leaderboard" className="bridge-link">
             <Trophy size={14} />
             Leaderboard
-          </a>
-          <a href="/bridge" className="bridge-link">
+          </Link>
+          <Link href="/bridge" className="bridge-link">
             <ArrowLeftRight size={14} />
             Bridge
-          </a>
+          </Link>
           <ConnectWallet onAddresses={addConnected} />
         </div>
       </header>
