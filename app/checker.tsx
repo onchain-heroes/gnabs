@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import type { Address } from "viem";
+import { ConnectWallet } from "./connect-wallet";
 import type { BalancesResponse } from "@/lib/balances";
 import { formatAmount } from "@/lib/format";
 import { parseAddresses } from "@/lib/parse";
@@ -25,7 +27,11 @@ export function Checker() {
   const params = useSearchParams();
   const fromUrl = params.get("a") ?? "";
 
-  const [input, setInput] = useState(fromUrl.split(",").filter(Boolean).join("\n"));
+  const [rows, setRows] = useState<string[]>(() => {
+    const initial = fromUrl.split(",").filter(Boolean);
+    return initial.length > 0 ? initial : [""];
+  });
+  const [showInvalid, setShowInvalid] = useState(false);
   const [state, setState] = useState<State>({ kind: "idle" });
 
   const load = useCallback(async (addresses: string[]) => {
@@ -47,13 +53,14 @@ export function Checker() {
     if (addresses.length > 0) void load(addresses);
   }, [fromUrl, load]);
 
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const { addresses, invalid, tooMany } = parseAddresses(input);
+  function run(list: string[]) {
+    const { addresses, invalid, tooMany } = parseAddresses(list.join("\n"));
     if (invalid.length > 0) {
-      setState({ kind: "error", message: `Not a valid address: ${invalid.slice(0, 5).join(", ")}` });
+      setShowInvalid(true);
+      setState({ kind: "error", message: "Fix the highlighted address before checking." });
       return;
     }
+    setShowInvalid(false);
     if (tooMany) {
       setState({ kind: "error", message: `At most ${MAX_WALLETS} wallets at a time.` });
       return;
@@ -67,23 +74,84 @@ export function Checker() {
     else router.replace(`${pathname}?a=${next}`, { scroll: false });
   }
 
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    run(rows);
+  }
+
+  /** Replace row i; pasting several addresses into one input spreads them over new rows. */
+  function setRow(i: number, value: string) {
+    const parts = value.split(/[\s,;]+/).filter(Boolean);
+    setRows((r) => {
+      if (parts.length <= 1) return r.map((v, j) => (j === i ? value : v));
+      return [...r.slice(0, i), ...parts, ...r.slice(i + 1)];
+    });
+  }
+
+  function addRow() {
+    setRows((r) => [...r, ""]);
+  }
+
+  function removeRow(i: number) {
+    setRows((r) => (r.length === 1 ? [""] : r.filter((_, j) => j !== i)));
+  }
+
+  // A connected wallet fills the first empty input (or a new one) and is checked right away.
+  function addConnected(added: Address[]) {
+    const filled = rows.filter((v) => v.trim() !== "");
+    const merged = parseAddresses([...filled, ...added].join("\n"));
+    const next = [...merged.addresses, ...merged.invalid];
+    setRows(next);
+    run(next);
+  }
+
+  const rowInvalid = (v: string) => showInvalid && v.trim() !== "" && parseAddresses(v).invalid.length > 0;
+
   const data = state.kind === "done" ? state.data : null;
   const multi = (data?.wallets.length ?? 0) > 1;
 
   return (
     <>
       <form onSubmit={submit}>
-        <textarea
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={"0x… (one per line, or separated by commas)"}
-          rows={4}
-          spellCheck={false}
-          autoFocus={!fromUrl}
-        />
-        <button type="submit" disabled={state.kind === "loading"}>
-          {state.kind === "loading" ? "Checking…" : "Check balances"}
-        </button>
+        <div className="rows">
+          {rows.map((value, i) => (
+            <div className="row" key={i}>
+              <input
+                value={value}
+                onChange={(e) => setRow(i, e.target.value)}
+                placeholder="0x… wallet address"
+                spellCheck={false}
+                autoComplete="off"
+                aria-label={`Wallet ${i + 1}`}
+                aria-invalid={rowInvalid(value)}
+                className={rowInvalid(value) ? "invalid" : undefined}
+                autoFocus={i === 0 && !fromUrl}
+              />
+              {(rows.length > 1 || value !== "") && (
+                <button
+                  type="button"
+                  className="icon"
+                  onClick={() => removeRow(i)}
+                  aria-label={`Remove wallet ${i + 1}`}
+                  title="Remove"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+          {rows.length < MAX_WALLETS && (
+            <button type="button" className="link" onClick={addRow}>
+              + Add wallet
+            </button>
+          )}
+        </div>
+        <div className="actions">
+          <button type="submit" disabled={state.kind === "loading"}>
+            {state.kind === "loading" ? "Checking…" : "Check balances"}
+          </button>
+          <ConnectWallet onAddresses={addConnected} />
+        </div>
       </form>
 
       {state.kind === "error" && <p className="error">{state.message}</p>}

@@ -1,7 +1,9 @@
 # gnabs
 
-Abstract wallet balance checker. Anyone can paste one or more wallet addresses
-and see what they hold on Abstract mainnet (chain 2741).
+Abstract wallet balance checker. Anyone can add wallets (one input per wallet,
+or Connect wallet: Abstract Global Wallet, Rabby, MetaMask and other EIP-6963
+browser wallets) and see what they hold on Abstract mainnet (chain 2741).
+Connecting only reads the address; nothing is signed.
 
 Tokens checked for now:
 
@@ -23,6 +25,10 @@ Tokens checked for now:
   `balanceOf` batch, all pinned to the same block.
 - `lib/tokens.ts`: the token list. Add a token here to show it.
 
+- `app/connect-wallet.tsx` + `lib/wagmi.ts`: wagmi with the AGW connector
+  and injected wallets. Connect, read the address, then disconnect so another
+  wallet can be added.
+
 ## Develop
 
 ```sh
@@ -36,4 +42,6 @@ npm test
 
 ## Deploy
 
-Vercel, Next.js preset, no required env vars.
+Vercel, Next.js preset, no required env vars. Push to `main` deploys
+production (no PRs on this repo). `.npmrc` sets `legacy-peer-deps` because
+the AGW SDK pulls an optional `ox` peer that conflicts with current viem.

@@ -64,3 +64,43 @@ tfoot td { font-weight: 600; background: var(--panel); border-top: 1px solid var
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.actions { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+button.secondary:hover { border-color: var(--accent); }
+.connect { position: relative; }
+.menu {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 10;
+  width: 280px; padding: 10px; display: flex; flex-direction: column; gap: 6px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+.menu p { margin: 2px 4px 6px; }
+.menu-item {
+  align-self: stretch; display: flex; align-items: center; gap: 10px;
+  background: transparent; color: var(--text); font-weight: 500; text-align: left;
+  border: 1px solid transparent; padding: 8px 10px;
+}
+.menu-item:hover:not(:disabled) { border-color: var(--border); background: #18221c; }
+.menu-item img { border-radius: 5px; }
+.icon-ph { width: 20px; height: 20px; border-radius: 5px; background: var(--border); display: inline-block; }
+
+.rows { display: flex; flex-direction: column; gap: 8px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row input {
+  flex: 1; min-width: 0;
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 14px;
+  font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.row input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.row input.invalid { border-color: var(--error); }
+button.icon {
+  align-self: center; background: transparent; color: var(--muted);
+  border: 1px solid var(--border); width: 40px; height: 40px; padding: 0;
+  font-size: 20px; line-height: 1;
+}
+button.icon:hover { color: var(--error); border-color: var(--error); }
+button.link { background: transparent; color: var(--accent); padding: 4px 2px; font-weight: 500; }
+button.link:hover { text-decoration: underline; }
