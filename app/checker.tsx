@@ -49,14 +49,17 @@ export function Checker() {
   const request = useRef<AbortController | null>(null);
   const inputs = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async (addresses: string[]) => {
+  const load = useCallback(async (addresses: string[], opts?: { fresh?: boolean }) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setState({ kind: "loading" });
     try {
-      const qs = addresses.map((a) => `address=${a}`).join("&");
-      const res = await fetch(`/api/balances?${qs}`, { signal: controller.signal });
+      const qs = addresses.map((a) => `address=${a}`).join("&") + (opts?.fresh ? "&fresh=1" : "");
+      const res = await fetch(`/api/balances?${qs}`, {
+        signal: controller.signal,
+        cache: opts?.fresh ? "no-store" : "default",
+      });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
       setState({ kind: "done", data: body as BalancesResponse });
@@ -310,7 +313,7 @@ export function Checker() {
                 disabled={loading}
                 onClick={() => {
                   setBridgeRefreshKey((k) => k + 1);
-                  void load(checked);
+                  void load(checked, { fresh: true });
                 }}
               >
                 <RefreshCw size={14} className={loading ? "spin" : ""} />
@@ -340,7 +343,7 @@ export function Checker() {
         onClose={() => setBridgeModal(null)}
         onSuccess={() => {
           setBridgeRefreshKey((k) => k + 1);
-          if (checked.length) void load(checked);
+          if (checked.length) void load(checked, { fresh: true });
         }}
       />
     </>

@@ -8,6 +8,7 @@ import "./bridge.css";
 
 export type BridgeModalRequest = {
   wallet?: Address;
+  agw?: boolean;
   username?: string;
   action?: TabAction;
   symbol?: string;
@@ -71,9 +72,10 @@ export function BridgeModal({ request, onClose, onSuccess }: Props) {
         </div>
         <div className="bridge-modal-scroll">
           <Transfers
-            key={`${request.wallet ?? ""}:${request.action ?? ""}:${request.symbol ?? ""}:${request.hash ?? ""}`}
+            key={`${request.wallet ?? ""}:${request.agw ?? ""}:${request.action ?? ""}:${request.symbol ?? ""}:${request.hash ?? ""}`}
             modal
             initialWallet={request.wallet}
+            initialAgw={request.agw}
             initialUsername={request.username}
             initialAction={request.action}
             initialSymbol={request.symbol}

@@ -23,7 +23,7 @@ import { formatUnits, isAddressEqual, type Address } from "viem";
 import type { BalancesResponse } from "@/lib/balances";
 import { formatAmount } from "@/lib/format";
 import { MAX_NICKNAME_LENGTH, useWalletNicknames } from "@/lib/nicknames";
-import { TOKENS, type Token } from "@/lib/tokens";
+import { ETHEREUM_TOKENS, TOKENS, type Token } from "@/lib/tokens";
 import { AgwBadge, AgwIcon } from "./agw-badge";
 import type { BridgeModalRequest } from "./bridge/bridge-modal";
 import {
@@ -35,7 +35,7 @@ import {
   type StargateInFlight,
   type WithdrawalStatus,
 } from "./bridge/transactions";
-import { loadSavedWithdrawalHashes } from "./bridge/transfers";
+import { loadSavedStargateTxs, loadSavedWithdrawalHashes } from "./bridge/transfers";
 
 // Private HTTP previews may not have access to the secure Clipboard API.
 async function copyText(text: string) {
@@ -104,11 +104,29 @@ export function CopyButton({ address }: { address?: string }) {
   );
 }
 
-function Logo({ token, size = 20 }: { token: Token; size?: number }) {
+function Logo({
+  token,
+  size = 20,
+  chain = "abstract",
+}: {
+  token: Token;
+  size?: number;
+  chain?: "abstract" | "ethereum";
+}) {
   const file =
     token.symbol === "ETH" || token.symbol === "USDT"
       ? token.symbol.toLowerCase() + ".svg"
       : token.symbol.toLowerCase() + ".png";
+  if (chain === "abstract" && token.symbol === "ETH") {
+    return (
+      <span className="token-icon-wrap" title="ETH on Abstract (L2)">
+        <img className="token" src={`/tokens/${file}`} alt="" width={size} height={size} />
+        <span className="chain-badge-dot" aria-hidden="true">
+          <AgwIcon size={Math.max(8, Math.round(size * 0.52))} />
+        </span>
+      </span>
+    );
+  }
   return <img className="token" src={`/tokens/${file}`} alt="" width={size} height={size} />;
 }
 
@@ -278,6 +296,40 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
     return anyKnown ? sum : null;
   }, [data, totalUsdBySymbol]);
 
+  const mainnetTotalUsdBySymbol = useMemo(() => {
+    const out: Record<string, number | null> = {};
+    for (const t of ETHEREUM_TOKENS) {
+      out[t.symbol] = tokenUsdValue(data?.mainnetTotals?.[t.symbol], t, data?.prices?.[t.symbol]);
+    }
+    return out;
+  }, [data]);
+
+  const grandTotalMainnetUsd = useMemo(() => {
+    if (!data) return null;
+    let sum = 0;
+    let anyKnown = false;
+    for (const t of ETHEREUM_TOKENS) {
+      const v = mainnetTotalUsdBySymbol[t.symbol];
+      if (v !== null) {
+        sum += v;
+        anyKnown = true;
+      }
+    }
+    return anyKnown ? sum : null;
+  }, [data, mainnetTotalUsdBySymbol]);
+
+  const hasAnyMainnetTotal = useMemo(
+    () =>
+      Boolean(
+        data &&
+          ETHEREUM_TOKENS.some((t) => {
+            const raw = data.mainnetTotals?.[t.symbol];
+            return raw !== undefined && BigInt(raw) > 0n;
+          }),
+      ),
+    [data],
+  );
+
   const walletAddresses = useMemo(
     () => (data?.wallets.map((w) => w.address) ?? []) as Address[],
     [data],
@@ -295,10 +347,11 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
 
   const stargateQuery = useQuery({
     queryKey: ["wallet-stargate-in-flight", walletKey, refreshKey],
-    queryFn: () => discoverStargateInFlight(walletAddresses),
+    queryFn: () => discoverStargateInFlight(walletAddresses, loadSavedStargateTxs()),
     enabled: walletAddresses.length > 0,
     retry: 0,
-    staleTime: 60_000,
+    staleTime: 15_000,
+    refetchInterval: (query) => ((query.state.data?.length ?? 0) > 0 ? 15_000 : false),
     refetchOnWindowFocus: false,
   });
 
@@ -317,7 +370,11 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
   }
 
   function stargateForWallet(address: Address): StargateInFlight[] {
-    return inFlightStargate.filter((m) => m.sender && isAddressEqual(m.sender, address));
+    return inFlightStargate.filter(
+      (m) =>
+        (m.sender && isAddressEqual(m.sender, address)) ||
+        (m.receiver && isAddressEqual(m.receiver, address)),
+    );
   }
 
   const totalInFlight = inFlightWithdrawals.length + inFlightStargate.length;
@@ -326,7 +383,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
     <section aria-label="Balances" aria-busy={loading}>
       <div className="heading">
         <h2>
-          <PieChart /> Token balances
+          <PieChart /> Abstract balances
         </h2>
         <div className="summary-meta">
           {data && grandTotalUsd !== null && (
@@ -354,6 +411,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
               <h3>
                 <Logo token={t} />
                 {t.symbol}
+                {t.symbol === "ETH" && <span className="chain-tag">Abstract</span>}
               </h3>
               <div className="amount">
                 {loading ? (
@@ -379,6 +437,47 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
           );
         })}
       </div>
+
+      {data && hasAnyMainnetTotal && (
+        <div className="mainnet-summary-block">
+          <div className="heading">
+            <h2 className="ethereum-heading">
+              <span className="chain-dot-lg ethereum" aria-hidden="true" /> Ethereum Mainnet balances
+            </h2>
+            {grandTotalMainnetUsd !== null && (
+              <span
+                className="total-usd-pill mainnet"
+                title="Estimated total USD value on Ethereum mainnet across checked wallets"
+              >
+                Total <strong>{formatUsd(grandTotalMainnetUsd)}</strong>
+              </span>
+            )}
+          </div>
+          <div className="cards">
+            {ETHEREUM_TOKENS.map((t) => {
+              const usd = formatUsd(mainnetTotalUsdBySymbol[t.symbol]);
+              return (
+                <div
+                  className="card panel mainnet-card"
+                  key={`eth-${t.symbol}`}
+                  data-symbol={t.symbol}
+                  title={t.name}
+                >
+                  <h3>
+                    <Logo token={t} chain="ethereum" />
+                    {t.symbol}
+                    {t.symbol === "ETH" && <span className="chain-tag ethereum">Mainnet</span>}
+                  </h3>
+                  <div className="amount">
+                    <Amount value={data.mainnetTotals?.[t.symbol]} token={t} />
+                  </div>
+                  <div className="usd-amount">{usd ?? <span className="empty">—</span>}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {(loading || data) && (
         <>
           <div className="heading breakdown-heading">
@@ -416,8 +515,12 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                 </div>
               ))}
 
-            {data?.wallets.map(({ address, agw, username, balances }) => {
+            {data?.wallets.map(({ address, agw, username, balances, mainnetBalances }) => {
               const hasWeth = Boolean(balances.WETH && BigInt(balances.WETH) > 0n);
+              const hasAnyMainnet = ETHEREUM_TOKENS.some((t) => {
+                const raw = mainnetBalances?.[t.symbol];
+                return raw !== undefined && BigInt(raw) > 0n;
+              });
               const walletWithdrawals = withdrawalsForWallet(address);
               const walletStargate = stargateForWallet(address);
               const hasInFlight = walletWithdrawals.length > 0 || walletStargate.length > 0;
@@ -464,6 +567,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                             onClick={() =>
                               onOpenBridge({
                                 wallet: address,
+                                agw,
                                 username: username ?? undefined,
                                 action: "Unwrap",
                                 symbol: "WETH",
@@ -479,6 +583,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                           onClick={() =>
                             onOpenBridge({
                               wallet: address,
+                              agw,
                               username: username ?? undefined,
                               action: "Bridge",
                             })
@@ -490,61 +595,106 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                     )}
                   </div>
 
-                  {/* Currency pills directly below the wallet */}
-                  <div className="currency-pills">
-                    {TOKENS.map((t) => {
-                      const raw = balances[t.symbol];
-                      const nonZero = raw !== undefined && BigInt(raw) > 0n;
-                      const isWeth = t.symbol === "WETH";
-                      const isBridgeable = (BRIDGEABLE_SYMBOLS as readonly string[]).includes(t.symbol);
-                      const clickable = Boolean(onOpenBridge && (isWeth || isBridgeable));
+                  {/* Abstract balances section */}
+                  <div className="chain-section">
+                    <span className="chain-section-label abstract">
+                      <i aria-hidden="true" /> Abstract
+                    </span>
+                    <div className="currency-pills">
+                      {TOKENS.map((t) => {
+                        const raw = balances[t.symbol];
+                        const nonZero = raw !== undefined && BigInt(raw) > 0n;
+                        const pillUsd = formatUsd(tokenUsdValue(raw, t, data.prices?.[t.symbol]));
+                        const isWeth = t.symbol === "WETH";
+                        const isBridgeable = (BRIDGEABLE_SYMBOLS as readonly string[]).includes(t.symbol);
+                        const clickable = Boolean(onOpenBridge && (isWeth || isBridgeable));
+                        const actionHint = isWeth ? `Unwrap ${t.symbol}` : `Bridge ${t.symbol}`;
+                        const titleText = pillUsd
+                          ? `${pillUsd} · ${clickable ? actionHint : t.name}`
+                          : clickable
+                            ? `${actionHint} for ${shortAddr(address)}`
+                            : t.name;
 
-                      if (clickable) {
+                        if (clickable) {
+                          return (
+                            <button
+                              type="button"
+                              key={t.symbol}
+                              className={`currency-pill ${nonZero ? "has-balance" : "zero"}`}
+                              data-symbol={t.symbol}
+                              data-usd={pillUsd ?? undefined}
+                              title={titleText}
+                              onClick={() =>
+                                onOpenBridge?.({
+                                  wallet: address,
+                                  agw,
+                                  username: username ?? undefined,
+                                  action: isWeth ? "Unwrap" : "Bridge",
+                                  symbol: t.symbol,
+                                })
+                              }
+                            >
+                              <Logo token={t} size={15} />
+                              <span className="pill-sym">{t.symbol}</span>
+                              <strong className="pill-amt">
+                                <Amount value={raw} token={t} />
+                              </strong>
+                            </button>
+                          );
+                        }
+
                         return (
-                          <button
-                            type="button"
+                          <span
                             key={t.symbol}
-                            className={`currency-pill ${nonZero ? "has-balance" : "zero"}`}
+                            className={`currency-pill static ${nonZero ? "has-balance" : "zero"}`}
                             data-symbol={t.symbol}
-                            title={
-                              isWeth
-                                ? `Unwrap ${t.symbol} for ${shortAddr(address)}`
-                                : `Bridge ${t.symbol} for ${shortAddr(address)}`
-                            }
-                            onClick={() =>
-                              onOpenBridge?.({
-                                wallet: address,
-                                username: username ?? undefined,
-                                action: isWeth ? "Unwrap" : "Bridge",
-                                symbol: t.symbol,
-                              })
-                            }
+                            data-usd={pillUsd ?? undefined}
+                            title={titleText}
                           >
                             <Logo token={t} size={15} />
                             <span className="pill-sym">{t.symbol}</span>
                             <strong className="pill-amt">
                               <Amount value={raw} token={t} />
                             </strong>
-                          </button>
+                          </span>
                         );
-                      }
-
-                      return (
-                        <span
-                          key={t.symbol}
-                          className={`currency-pill static ${nonZero ? "has-balance" : "zero"}`}
-                          data-symbol={t.symbol}
-                          title={t.name}
-                        >
-                          <Logo token={t} size={15} />
-                          <span className="pill-sym">{t.symbol}</span>
-                          <strong className="pill-amt">
-                            <Amount value={raw} token={t} />
-                          </strong>
-                        </span>
-                      );
-                    })}
+                      })}
+                    </div>
                   </div>
+
+                  {/* Ethereum mainnet section (separate from Abstract) */}
+                  {hasAnyMainnet && (
+                    <div className="chain-section ethereum-section">
+                      <span className="chain-section-label ethereum">
+                        <i aria-hidden="true" /> Ethereum Mainnet
+                      </span>
+                      <div className="currency-pills">
+                        {ETHEREUM_TOKENS.map((t) => {
+                          const raw = mainnetBalances?.[t.symbol];
+                          const nonZero = raw !== undefined && BigInt(raw) > 0n;
+                          const pillUsd = formatUsd(tokenUsdValue(raw, t, data.prices?.[t.symbol]));
+                          return (
+                            <a
+                              key={`eth-${t.symbol}`}
+                              className={`currency-pill mainnet-pill ${nonZero ? "has-balance" : "zero"}`}
+                              href={`https://etherscan.io/address/${address}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              data-symbol={t.symbol}
+                              data-usd={pillUsd ?? undefined}
+                              title={`${t.name}${pillUsd ? ` (${pillUsd})` : ""} — view on Etherscan`}
+                            >
+                              <Logo token={t} size={15} chain="ethereum" />
+                              <span className="pill-sym">{t.symbol}</span>
+                              <strong className="pill-amt">
+                                <Amount value={raw} token={t} />
+                              </strong>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* In-flight bridges directly below this wallet */}
                   {hasInFlight && (
@@ -623,12 +773,32 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                         <div className="inflight-subitem" key={m.hash}>
                           <div className="inflight-subinfo">
                             <CornerDownRight size={13} className="branch-icon" />
-                            <span className="pill settling">
-                              <Clock size={11} /> Stargate · {m.status}
+                            <span
+                              className="pill settling"
+                              title={m.statusMessage ?? "Stargate V2 auto-delivers to Ethereum in ~1–5 min"}
+                            >
+                              <Clock size={11} /> Stargate ·{" "}
+                              {m.status === "INFLIGHT" ? "In transit (~1–5m)" : m.status}
                             </span>
-                            <span className="sub-route">
-                              Auto-delivers on Ethereum (no claim required)
-                            </span>
+                            {m.amount && m.symbol && (
+                              <strong>
+                                {m.amount} {m.symbol}
+                              </strong>
+                            )}
+                            {m.receiver && (
+                              <span className="sub-route">
+                                →{" "}
+                                {getNickname(m.receiver) ? (
+                                  <>
+                                    <span className="sub-nick">{getNickname(m.receiver)}</span>{" "}
+                                    <code>({shortAddr(m.receiver)})</code>
+                                  </>
+                                ) : (
+                                  <code>{shortAddr(m.receiver)}</code>
+                                )}
+                              </span>
+                            )}
+                            <span className="sub-route">· auto-delivers</span>
                           </div>
                           <a
                             className="secondary sub-cta"

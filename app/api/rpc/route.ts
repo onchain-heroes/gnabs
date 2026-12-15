@@ -165,7 +165,7 @@ export async function POST(req: NextRequest) {
 
     return new NextResponse(text, {
       status: res.status,
-      headers: { ...rlHeaders, "Content-Type": "application/json" },
+      headers: { ...rlHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   } catch {
     return NextResponse.json(

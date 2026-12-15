@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   decodeFunctionData,
   erc20Abi,
+  isAddress,
   pad,
   parseAbi,
   parseEther,
@@ -10,6 +11,7 @@ import {
   type Hash,
 } from "viem";
 import { l2BaseTokenAddress } from "viem/zksync";
+import { ETHEREUM_TOKENS, TOKENS } from "../../lib/tokens";
 import {
   BRIDGE_TOKENS,
   CANONICAL_WETH,
@@ -21,6 +23,7 @@ import {
   buildCall,
   buildStargateCall,
   buildStargateSendParam,
+  decodeStargateTaxiPayload,
   discoverStargateInFlight,
   formatRemainingCountdown,
   maxSpendable,
@@ -47,6 +50,14 @@ afterEach(() => {
 });
 
 describe("transfer validation", () => {
+  it("uses valid EIP-55 checksummed addresses for all configured tokens", () => {
+    for (const token of [...TOKENS, ...ETHEREUM_TOKENS]) {
+      if (token.address !== null) {
+        expect(isAddress(token.address, { strict: true }), `${token.name} ${token.address}`).toBe(true);
+      }
+    }
+  });
+
   it("rejects malformed, zero and excessive or silently rounded amounts", () => {
     for (const s of ["", "1.0000001", "0", "1e3", "-2", "0.0000005", "2", "1,000"]) {
       expect(() => readAmount(s, usdc, 1000000n)).toThrow();
@@ -240,6 +251,24 @@ describe("in-flight bridge discovery", () => {
     expect(formatRemainingCountdown("2026-12-15T12:42:00.000Z", now)).toBe("~42m left");
     expect(formatRemainingCountdown("2026-12-15T11:59:00.000Z", now)).toBe("Finalizing soon");
     expect(formatRemainingCountdown(undefined, now)).toBeNull();
+  });
+
+  it("decodes Stargate V2 Taxi payloads for USDC and USDT", () => {
+    const usdcPayload =
+      "0x010001000000000000000000000000cb70a771720240afea61ed09255ea8af4c8c0b7800000000346e6c33";
+    expect(decodeStargateTaxiPayload(usdcPayload)).toEqual({
+      symbol: "USDC",
+      receiver: "0xCB70A771720240AFEA61Ed09255ea8af4C8C0b78",
+      amount: "879.651891",
+    });
+
+    const usdtPayload =
+      "0x0100020000000000000000000000000133f65ecb4e7560805457809e362295131516500000000001dc0c06";
+    expect(decodeStargateTaxiPayload(usdtPayload)).toEqual({
+      symbol: "USDT",
+      receiver: "0x0133f65eCB4E7560805457809e36229513151650",
+      amount: "31.198214",
+    });
   });
 
   it("filters LayerZero messages to in-flight Abstract → Ethereum transfers", async () => {

@@ -22,10 +22,20 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ShutdownNotice />
         <Providers>{children}</Providers>
         <footer className="wrap">
-          <img src="/onchain-heroes.png" alt="" width={98} height={30} />
-          <span>
-            Created by the <strong>Onchain Heroes</strong> team
-          </span>
+          <div className="footer-main">
+            <img src="/onchain-heroes.png" alt="Onchain Heroes" width={98} height={30} />
+            <span>
+              Created by the <strong>Onchain Heroes</strong> team
+            </span>
+            <a className="footer-terms-link" href="/terms">
+              Terms of Use
+            </a>
+          </div>
+          <p className="footer-disclaimer">
+            Non-custodial interface using existing third-party deployed contracts. Always
+            double-check contract addresses, amounts, and recipients in your wallet before signing.
+            No liability — use at your own risk.
+          </p>
         </footer>
       </body>
     </html>

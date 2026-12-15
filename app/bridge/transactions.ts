@@ -150,9 +150,22 @@ export type WithdrawalStatus = {
 export type StargateInFlight = {
   hash: Hash;
   status: string;
+  statusMessage?: string;
   created?: string;
   sender?: Address;
+  receiver?: Address;
+  symbol?: "USDC" | "USDT";
+  amount?: string;
   scanUrl: string;
+};
+
+export type SavedStargateTx = {
+  hash: Hash;
+  sender: Address;
+  receiver: Address;
+  symbol: "USDC" | "USDT";
+  amount: string;
+  createdAt: number;
 };
 
 const nativeAbi = parseAbi([
@@ -864,19 +877,55 @@ export async function discoverWithdrawals(
 
 type LayerZeroMessage = {
   pathway?: { srcEid?: number; dstEid?: number; sender?: { id?: string } };
-  source?: { tx?: { txHash?: string; from?: string } };
-  status?: { name?: string };
+  source?: { tx?: { txHash?: string; from?: string; payload?: string } };
+  status?: { name?: string; message?: string };
   created?: string;
 };
 
-export async function discoverStargateInFlight(addresses: readonly Address[]): Promise<StargateInFlight[]> {
+const STARGATE_ASSET_SYMBOLS: Record<number, "USDC" | "USDT"> = {
+  1: "USDC",
+  2: "USDT",
+};
+
+// Stargate V2 Taxi message format:
+// byte 0: cmd (0x01 = taxi), bytes 1..2: uint16 assetId (1=USDC, 2=USDT),
+// bytes 3..34: bytes32 receiver (right-aligned address), bytes 35..42: uint64 amountSD (6 decimals)
+export function decodeStargateTaxiPayload(payload?: string): {
+  symbol?: "USDC" | "USDT";
+  receiver?: Address;
+  amount?: string;
+} {
+  if (!payload || !/^0x[0-9a-fA-F]{86,}$/.test(payload)) return {};
+  const hex = payload.slice(2);
+  const cmd = parseInt(hex.slice(0, 2), 16);
+  if (cmd !== 1) return {};
+  const assetId = parseInt(hex.slice(2, 6), 16);
+  const symbol = STARGATE_ASSET_SYMBOLS[assetId];
+  const receiverHex = "0x" + hex.slice(30, 70);
+  const receiver = isAddress(receiverHex) ? getAddress(receiverHex) : undefined;
+  const amountHex = hex.slice(70, 86);
+  let amount: string | undefined;
+  try {
+    const amountSD = BigInt("0x" + amountHex);
+    if (amountSD > 0n) amount = formatUnits(amountSD, 6);
+  } catch {
+    amount = undefined;
+  }
+  return { symbol, receiver, amount };
+}
+
+export async function discoverStargateInFlight(
+  addresses: readonly Address[],
+  savedTxs: readonly SavedStargateTx[] = [],
+): Promise<StargateInFlight[]> {
   const uniqueAddrs = [...new Set(addresses.map((a) => getAddress(a)))];
   const seen = new Map<Hash, StargateInFlight>();
+  const delivered = new Set<Hash>();
 
   await Promise.all(
     uniqueAddrs.map(async (addr) => {
       try {
-        const res = await fetch(`${LAYERZERO_SCAN_API}/messages/wallet/${addr}?limit=15`, {
+        const res = await fetch(`${LAYERZERO_SCAN_API}/messages/wallet/${addr}?limit=20`, {
           signal: AbortSignal.timeout(5000),
         });
         if (!res.ok) return;
@@ -887,20 +936,28 @@ export async function discoverStargateInFlight(addresses: readonly Address[]): P
           if (
             msg.pathway?.srcEid === LAYERZERO_ABSTRACT_EID &&
             msg.pathway?.dstEid === LAYERZERO_ETHEREUM_EID &&
-            status &&
-            status !== "DELIVERED" &&
             hash &&
-            isHash(hash) &&
-            !seen.has(hash)
+            isHash(hash)
           ) {
-            const from = msg.source?.tx?.from;
-            seen.set(hash, {
-              hash,
-              status,
-              created: msg.created,
-              sender: from && isAddress(from) ? getAddress(from) : undefined,
-              scanUrl: `https://layerzeroscan.com/tx/${hash}`,
-            });
+            if (status === "DELIVERED") {
+              delivered.add(hash);
+              continue;
+            }
+            if (status && !seen.has(hash)) {
+              const from = msg.source?.tx?.from;
+              const decoded = decodeStargateTaxiPayload(msg.source?.tx?.payload);
+              seen.set(hash, {
+                hash,
+                status,
+                statusMessage: msg.status?.message,
+                created: msg.created,
+                sender: from && isAddress(from) ? getAddress(from) : undefined,
+                receiver: decoded.receiver,
+                symbol: decoded.symbol,
+                amount: decoded.amount,
+                scanUrl: `https://layerzeroscan.com/tx/${hash}`,
+              });
+            }
           }
         }
       } catch {
@@ -908,6 +965,48 @@ export async function discoverStargateInFlight(addresses: readonly Address[]): P
       }
     }),
   );
+
+  // Include locally submitted Stargate bridges from the last 30 minutes before LayerZero Scan indexes them.
+  const cutoff = Date.now() - 30 * 60_000;
+  for (const saved of savedTxs) {
+    if (saved.createdAt < cutoff || seen.has(saved.hash) || delivered.has(saved.hash)) continue;
+    // Check tx status directly on LayerZero Scan if not returned by wallet query yet.
+    try {
+      const res = await fetch(`${LAYERZERO_SCAN_API}/messages/tx/${saved.hash}`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as { data?: LayerZeroMessage[] };
+        const msg = body.data?.[0];
+        if (msg?.status?.name === "DELIVERED") continue;
+        seen.set(saved.hash, {
+          hash: saved.hash,
+          status: msg?.status?.name ?? "INFLIGHT",
+          statusMessage: msg?.status?.message ?? "Indexing on LayerZero…",
+          created: msg?.created ?? new Date(saved.createdAt).toISOString(),
+          sender: saved.sender,
+          receiver: saved.receiver,
+          symbol: saved.symbol,
+          amount: saved.amount,
+          scanUrl: `https://layerzeroscan.com/tx/${saved.hash}`,
+        });
+        continue;
+      }
+    } catch {
+      /* Show local pending state */
+    }
+    seen.set(saved.hash, {
+      hash: saved.hash,
+      status: "INFLIGHT",
+      statusMessage: "Submitted · waiting for LayerZero verification",
+      created: new Date(saved.createdAt).toISOString(),
+      sender: saved.sender,
+      receiver: saved.receiver,
+      symbol: saved.symbol,
+      amount: saved.amount,
+      scanUrl: `https://layerzeroscan.com/tx/${saved.hash}`,
+    });
+  }
 
   return [...seen.values()];
 }
