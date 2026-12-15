@@ -50,6 +50,7 @@ import {
   walletBalances,
   withdrawalStatus,
   type PreparedTransfer,
+  type SavedStargateTx,
   type SettlementSubstage,
   type Source,
   type WithdrawalStatus,
@@ -58,10 +59,12 @@ import {
 export const actions = ["Bridge", "Finalize", "Unwrap", "Send"] as const;
 export type TabAction = (typeof actions)[number];
 export const WITHDRAWAL_HISTORY_KEY = "gnabs:abstract-withdrawals";
+export const STARGATE_HISTORY_KEY = "gnabs:stargate-inflight";
 
 export type TransfersProps = {
   modal?: boolean;
   initialWallet?: Address;
+  initialAgw?: boolean;
   initialUsername?: string;
   initialAction?: TabAction;
   initialSymbol?: string;
@@ -121,15 +124,21 @@ function settlingBadgeText(item: WithdrawalStatus, nowMs: number) {
 function WalletOptions({
   onSelect,
   browserOnly = false,
+  agwOnly = false,
 }: {
   onSelect: (connector: Connector) => Promise<void>;
   browserOnly?: boolean;
+  agwOnly?: boolean;
 }) {
   const { connectors } = useConnect();
   return (
     <div className="options">
       {sortConnectors(connectors)
-        .filter((c) => !browserOnly || c.id !== AGW_ID)
+        .filter((c) => {
+          if (agwOnly) return c.id === AGW_ID;
+          if (browserOnly) return c.id !== AGW_ID;
+          return true;
+        })
         .map((c) => (
           <button type="button" className="secondary" key={c.uid} onClick={() => onSelect(c)}>
             <ConnectorIcon icon={c.icon} id={c.id} name={c.name} size={15} /> {label(c)}
@@ -167,9 +176,45 @@ export function loadSavedWithdrawalHashes(): Hash[] {
   return [];
 }
 
+export function loadSavedStargateTxs(): SavedStargateTx[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(STARGATE_HISTORY_KEY) ?? "[]");
+    if (!Array.isArray(saved)) return [];
+    const cutoff = Date.now() - 30 * 60_000;
+    return saved.filter(
+      (x): x is SavedStargateTx =>
+        Boolean(
+          x &&
+            typeof x === "object" &&
+            isHash((x as SavedStargateTx).hash) &&
+            isAddress((x as SavedStargateTx).sender) &&
+            isAddress((x as SavedStargateTx).receiver) &&
+            ((x as SavedStargateTx).symbol === "USDC" || (x as SavedStargateTx).symbol === "USDT") &&
+            typeof (x as SavedStargateTx).amount === "string" &&
+            typeof (x as SavedStargateTx).createdAt === "number" &&
+            (x as SavedStargateTx).createdAt >= cutoff,
+        ),
+    );
+  } catch {
+    /* Storage unavailable */
+  }
+  return [];
+}
+
+function saveStargateTx(entry: SavedStargateTx) {
+  try {
+    const next = [entry, ...loadSavedStargateTxs().filter((x) => x.hash !== entry.hash)].slice(0, 20);
+    localStorage.setItem(STARGATE_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    /* Storage unavailable */
+  }
+}
+
 export function Transfers({
   modal = false,
   initialWallet,
+  initialAgw,
   initialUsername,
   initialAction,
   initialSymbol,
@@ -326,10 +371,10 @@ export function Transfers({
 
   const stargateQuery = useQuery({
     queryKey: ["in-flight-stargate", trackedAddresses.join(",")],
-    queryFn: () => discoverStargateInFlight(trackedAddresses),
+    queryFn: () => discoverStargateInFlight(trackedAddresses, loadSavedStargateTxs()),
     enabled: trackedAddresses.length > 0,
     retry: 0,
-    refetchInterval: 30_000,
+    refetchInterval: 20_000,
   });
 
   const detectedWithdrawals = withdrawalsQuery.data ?? [];
@@ -386,21 +431,34 @@ export function Transfers({
     }
   }
 
-  async function track(id: Hash, opts: { ethereum: boolean; stargate?: boolean }) {
-    setTx({ hash: id, ethereum: opts.ethereum, stargate: opts.stargate, done: false });
+  async function track(
+    id: Hash,
+    opts: {
+      ethereum: boolean;
+      stargate?: { sender: Address; receiver: Address; symbol: "USDC" | "USDT"; amount: string };
+    },
+  ) {
+    setTx({ hash: id, ethereum: opts.ethereum, stargate: Boolean(opts.stargate), done: false });
     setReview(undefined);
     setClaimAck(false);
     setAmount("");
     if (action === "Bridge" && !opts.stargate) {
       saveWithdrawalHash(id);
+    } else if (opts.stargate) {
+      saveStargateTx({ hash: id, ...opts.stargate, createdAt: Date.now() });
     }
     setBusy("Waiting for confirmation…");
     await confirm(id, opts.ethereum);
-    setTx({ hash: id, ethereum: opts.ethereum, stargate: opts.stargate, done: true });
+    setTx({ hash: id, ethereum: opts.ethereum, stargate: Boolean(opts.stargate), done: true });
     if (!opts.ethereum) {
-      void balances.refetch();
+      await balances.refetch();
       void withdrawalsQuery.refetch();
       if (opts.stargate) void stargateQuery.refetch();
+      // Secondary refresh in case a fallback RPC lags 1 block behind the receipt.
+      setTimeout(() => {
+        void balances.refetch();
+        onSuccess?.();
+      }, 2500);
     } else {
       setManualStatus(undefined);
       void withdrawalsQuery.refetch();
@@ -762,6 +820,8 @@ export function Transfers({
                   before signing.
                 </p>
                 <WalletOptions
+                  agwOnly={initialAgw === true}
+                  browserOnly={initialAgw === false}
                   onSelect={(c) =>
                     run("Connecting to " + label(c) + "…", async () => {
                       const identified = await identify(await providerFor(c), c.id === AGW_ID, {
@@ -984,7 +1044,16 @@ export function Transfers({
                               const id = await submit(source, review, (msg) => setBusy(msg));
                               await track(id, {
                                 ethereum: false,
-                                stargate: review.routeKind === "stargate",
+                                stargate:
+                                  review.routeKind === "stargate" &&
+                                  (review.token.symbol === "USDC" || review.token.symbol === "USDT")
+                                    ? {
+                                        sender: source.address,
+                                        receiver: review.to,
+                                        symbol: review.token.symbol,
+                                        amount: review.estimatedReceived ?? review.input,
+                                      }
+                                    : undefined,
                               });
                             },
                           )

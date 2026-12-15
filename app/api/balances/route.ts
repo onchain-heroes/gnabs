@@ -57,9 +57,10 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const fresh = req.nextUrl.searchParams.get("fresh") === "1";
   const cacheKey = [...addresses].map((a) => a.toLowerCase()).sort().join(",");
   const now = Date.now();
-  const cached = responseCache.get(cacheKey);
+  const cached = !fresh ? responseCache.get(cacheKey) : undefined;
   if (cached && now - cached.at < RESPONSE_CACHE_TTL_MS) {
     // Reorder cached wallets to match caller's requested order.
     const byAddr = new Map(cached.data.wallets.map((w) => [w.address.toLowerCase(), w]));
@@ -85,8 +86,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(data, {
       headers: {
         ...rlHeaders,
-        "cache-control": "s-maxage=15, stale-while-revalidate=30",
-        "x-cache": "MISS",
+        "cache-control": fresh ? "no-store" : "s-maxage=15, stale-while-revalidate=30",
+        "x-cache": fresh ? "BYPASS" : "MISS",
       },
     });
   } catch (err) {

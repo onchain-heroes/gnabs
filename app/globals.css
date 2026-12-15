@@ -247,6 +247,38 @@ section { margin-block: 16px 24px; }
 [data-symbol=PENGU] { --tint: #8ed2ff1c; }
 h3 { font-weight: 560; letter-spacing: -.01em; font-size: 12px; color: #b7c4d3; gap: 6px; }
 .token { width: 18px; height: 18px; border-radius: 50%; }
+.token-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.chain-badge-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #081c16;
+  border: 1px solid #4beea5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #4beea5;
+}
+.chain-tag {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--mint);
+  background: #4beea516;
+  border: 1px solid #4beea538;
+  letter-spacing: 0.01em;
+}
 .amount { font-size: clamp(16px, 4.2vw, 19px); font-weight: 620; line-height: 1.25; letter-spacing: -.03em; margin-top: 6px; }
 .amount:has(.skeleton) { display: flex; align-items: center; height: 1.25em; }
 .amount .long { font-size: 13.5px; }
@@ -359,7 +391,7 @@ section > h2, .breakdown-heading { margin-block: 18px 8px; }
   padding: 1px 7px;
   font-size: 11.5px;
 }
-.wallet-list { overflow: hidden; }
+.wallet-list { overflow: visible; }
 .wallet-item {
   display: grid;
   gap: 9px;
@@ -380,6 +412,7 @@ section > h2, .breakdown-heading { margin-block: 18px 8px; }
   gap: 6px;
 }
 .currency-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -390,6 +423,31 @@ section > h2, .breakdown-heading { margin-block: 18px 8px; }
   border: 1px solid #223040;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.currency-pill[data-usd]::after {
+  content: attr(data-usd);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%) translateY(2px);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #1c2838;
+  border: 1px solid #334860;
+  color: #f1f5fa;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  z-index: 20;
+}
+.currency-pill[data-usd]:hover::after,
+.currency-pill[data-usd]:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 .currency-pill .token { width: 15px; height: 15px; }
 .currency-pill .pill-sym { color: var(--soft); font-size: 11.5px; font-weight: 550; }
@@ -405,6 +463,18 @@ button.currency-pill:hover {
   background: #122128;
 }
 .currency-pill.static { cursor: default; }
+.currency-pill.mainnet-pill {
+  background: linear-gradient(125deg, #1b2242, #12182d);
+  border-color: #627eea66;
+  color: #dbe4ff;
+}
+.currency-pill.mainnet-pill .pill-sym { color: #a7b8ff; font-weight: 600; }
+.currency-pill.mainnet-pill .pill-amt { color: #ffffff; }
+.currency-pill.mainnet-pill .mainnet-ext { color: #8da2fb; }
+.currency-pill.mainnet-pill:hover {
+  border-color: #8da2fb;
+  background: linear-gradient(125deg, #232c54, #171f3b);
+}
 .wallet-inflight {
   margin-top: 2px;
   padding: 8px 10px;
