@@ -9,7 +9,7 @@ import { injected } from "wagmi/connectors";
 export const wagmiConfig = createConfig({
   chains: [abstract],
   transports: { [abstract.id]: http() },
-  connectors: [abstractWalletConnector(), injected()],
+  connectors: [abstractWalletConnector(), injected({ target: "metaMask" }), injected()],
   multiInjectedProviderDiscovery: true,
   ssr: true,
 });

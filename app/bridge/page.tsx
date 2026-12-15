@@ -11,10 +11,20 @@ export default function BridgePage() {
     <>
       <header>
         <div className="wrap bar">
-          <Link className="brand" href="/">
-            <img src="/icon.svg" alt="" width={22} height={22} />
-            gnabs
-          </Link>
+          <div className="brand-group">
+            <Link className="brand" href="/">
+              <img src="/icon.svg" alt="" width={22} height={22} />
+              gnabs
+            </Link>
+            <span className="brand-divider" aria-hidden="true" />
+            <img
+              className="och-header-logo"
+              src="/onchain-heroes.png"
+              alt="Onchain Heroes"
+              width={78}
+              height={24}
+            />
+          </div>
           <Link className="bridge-link" href="/leaderboard">
             <Trophy size={14} /> Leaderboard
           </Link>

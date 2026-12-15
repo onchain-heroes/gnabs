@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { Address } from "viem";
+import { BridgeModal, type BridgeModalRequest } from "./bridge/bridge-modal";
 import { ConnectWallet } from "./connect-wallet";
 import { Leaderboard } from "./leaderboard/leaderboard";
 import { CopyButton, Results } from "./results";
@@ -43,6 +44,8 @@ export function Checker() {
   const [editing, setEditing] = useState(!fromUrl);
   const [warning, setWarning] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
+  const [bridgeModal, setBridgeModal] = useState<BridgeModalRequest | null>(null);
+  const [bridgeRefreshKey, setBridgeRefreshKey] = useState(0);
   const request = useRef<AbortController | null>(null);
   const inputs = useRef<HTMLDivElement>(null);
 
@@ -137,10 +140,20 @@ export function Checker() {
     <>
       <header>
         <div className="wrap bar">
-          <Link className="brand" href="/" aria-label="gnabs home">
-            <img src="/icon.svg" alt="" width={22} height={22} />
-            gnabs
-          </Link>
+          <div className="brand-group">
+            <Link className="brand" href="/" aria-label="gnabs home">
+              <img src="/icon.svg" alt="" width={22} height={22} />
+              gnabs
+            </Link>
+            <span className="brand-divider" aria-hidden="true" />
+            <img
+              className="och-header-logo"
+              src="/onchain-heroes.png"
+              alt="Onchain Heroes"
+              width={78}
+              height={24}
+            />
+          </div>
           <span className="network">
             <i /> Abstract Mainnet
           </span>
@@ -148,10 +161,14 @@ export function Checker() {
             <Trophy size={14} />
             Leaderboard
           </Link>
-          <Link href="/bridge" className="bridge-link">
+          <button
+            type="button"
+            className="bridge-link"
+            onClick={() => setBridgeModal({ wallet: checked[0], action: "Bridge" })}
+          >
             <ArrowLeftRight size={14} />
             Bridge
-          </Link>
+          </button>
           <ConnectWallet onAddresses={addConnected} />
         </div>
       </header>
@@ -291,7 +308,10 @@ export function Checker() {
                 aria-label="Refresh balances"
                 title="Refresh balances"
                 disabled={loading}
-                onClick={() => load(checked)}
+                onClick={() => {
+                  setBridgeRefreshKey((k) => k + 1);
+                  void load(checked);
+                }}
               >
                 <RefreshCw size={14} className={loading ? "spin" : ""} />
               </button>
@@ -305,10 +325,24 @@ export function Checker() {
               <button onClick={() => load(checked)}>Try again</button>
             </div>
           )}
-          <Results data={data} loading={loading} count={count} />
+          <Results
+            data={data}
+            loading={loading}
+            count={count}
+            refreshKey={bridgeRefreshKey}
+            onOpenBridge={(req) => setBridgeModal(req)}
+          />
           {state.kind === "idle" && <Leaderboard preview />}
         </div>
       </main>
+      <BridgeModal
+        request={bridgeModal}
+        onClose={() => setBridgeModal(null)}
+        onSuccess={() => {
+          setBridgeRefreshKey((k) => k + 1);
+          if (checked.length) void load(checked);
+        }}
+      />
     </>
   );
 }
