@@ -1,9 +1,22 @@
-import { createPublicClient, erc20Abi, http, type Address } from "viem";
+import {
+  createPublicClient,
+  erc20Abi,
+  fallback,
+  http,
+  parseAbi,
+  type Address,
+  type ContractFunctionParameters,
+} from "viem";
 import { abstract } from "viem/chains";
+import { getPortalUsernames } from "./portal-usernames";
+import { getTokenPrices, type TokenPrices } from "./prices";
 import { TOKENS } from "./tokens";
 
 export type WalletBalances = {
   address: Address;
+  agw: boolean;
+  /** Abstract Portal username if available (cached permanently in Redis) */
+  username: string | null;
   /** raw integer balances as decimal strings, keyed by token symbol */
   balances: Record<string, string>;
   errors: string[];
@@ -13,65 +26,105 @@ export type BalancesResponse = {
   blockNumber: string;
   wallets: WalletBalances[];
   totals: Record<string, string>;
+  prices: TokenPrices;
 };
+
+const MULTICALL3 = abstract.contracts.multicall3.address;
+const AGW_REGISTRY: Address = "0xd5E3efDA6bB5aB545cc2358796E96D9033496Dda";
+
+const getBlockNumberAbi = parseAbi(["function getBlockNumber() view returns (uint256)"]);
+const getEthBalanceAbi = parseAbi(["function getEthBalance(address addr) view returns (uint256 balance)"]);
+const agwRegistryAbi = parseAbi(["function isAGW(address account) view returns (bool)"]);
+
+const transports = [
+  ...(process.env.ABSTRACT_RPC_URL ? [http(process.env.ABSTRACT_RPC_URL, { retryCount: 1 })] : []),
+  http("https://abstract.drpc.org", { retryCount: 1 }),
+  http("https://api.mainnet.abs.xyz", { retryCount: 1 }),
+];
 
 const client = createPublicClient({
   chain: abstract,
-  transport: http(process.env.ABSTRACT_RPC_URL || undefined, {
-    batch: true,
-    retryCount: 2,
-  }),
+  transport: fallback(transports),
 });
 
 export async function getBalances(addresses: Address[]): Promise<BalancesResponse> {
-  const blockNumber = await client.getBlockNumber();
   const erc20s = TOKENS.filter((t) => t.address !== null);
+  const callsPerWallet = 2 + erc20s.length;
 
-  const [native, tokenResults] = await Promise.all([
-    Promise.allSettled(
-      addresses.map((address) => client.getBalance({ address, blockNumber })),
-    ),
-    client.multicall({
-      blockNumber,
-      allowFailure: true,
-      contracts: addresses.flatMap((address) =>
-        erc20s.map((t) => ({
+  const contracts: ContractFunctionParameters[] = [
+    {
+      address: MULTICALL3,
+      abi: getBlockNumberAbi,
+      functionName: "getBlockNumber",
+    },
+    ...addresses.flatMap((address): ContractFunctionParameters[] => [
+      {
+        address: MULTICALL3,
+        abi: getEthBalanceAbi,
+        functionName: "getEthBalance",
+        args: [address],
+      },
+      {
+        address: AGW_REGISTRY,
+        abi: agwRegistryAbi,
+        functionName: "isAGW",
+        args: [address],
+      },
+      ...erc20s.map(
+        (t): ContractFunctionParameters => ({
           address: t.address as Address,
           abi: erc20Abi,
-          functionName: "balanceOf" as const,
-          args: [address] as const,
-        })),
+          functionName: "balanceOf",
+          args: [address],
+        }),
       ),
-    }),
+    ]),
+  ];
+
+  // Pack blockNumber + ETH balance + isAGW + all ERC-20 balanceOf calls into a single Multicall3 eth_call.
+  const [multicallResults, usernames, prices] = await Promise.all([
+    client.multicall({ allowFailure: true, contracts }),
+    getPortalUsernames(addresses),
+    getTokenPrices(),
   ]);
+
+  const blockRes = multicallResults[0];
+  const blockNumber = blockRes.status === "success" ? (blockRes.result as bigint) : 0n;
 
   const totals: Record<string, bigint> = Object.fromEntries(
     TOKENS.map((t) => [t.symbol, 0n]),
   );
 
   const wallets = addresses.map((address, i) => {
+    const base = 1 + i * callsPerWallet;
+    const ethRes = multicallResults[base];
+    const agwRes = multicallResults[base + 1];
     const balances: Record<string, string> = {};
     const errors: string[] = [];
 
-    const eth = native[i];
-    if (eth.status === "fulfilled") {
-      balances.ETH = eth.value.toString();
-      totals.ETH += eth.value;
+    if (ethRes.status === "success") {
+      const val = ethRes.result as bigint;
+      balances.ETH = val.toString();
+      totals.ETH += val;
     } else {
       errors.push("ETH");
     }
 
+    const agw = agwRes.status === "success" ? Boolean(agwRes.result) : false;
+
     erc20s.forEach((t, j) => {
-      const r = tokenResults[i * erc20s.length + j];
+      const r = multicallResults[base + 2 + j];
       if (r.status === "success") {
-        balances[t.symbol] = r.result.toString();
-        totals[t.symbol] += r.result;
+        const val = r.result as bigint;
+        balances[t.symbol] = val.toString();
+        totals[t.symbol] += val;
       } else {
         errors.push(t.symbol);
       }
     });
 
-    return { address, balances, errors };
+    const username = usernames[address.toLowerCase()] ?? null;
+    return { address, agw, username, balances, errors };
   });
 
   return {
@@ -80,5 +133,6 @@ export async function getBalances(addresses: Address[]): Promise<BalancesRespons
     totals: Object.fromEntries(
       Object.entries(totals).map(([k, v]) => [k, v.toString()]),
     ),
+    prices,
   };
 }

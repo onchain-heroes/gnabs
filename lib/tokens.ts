@@ -25,6 +25,12 @@ export const TOKENS: readonly Token[] = [
     address: "0x84A71ccD554Cc1b02749b35d22F684CC8ec987e1",
   },
   {
+    symbol: "USDT",
+    name: "Tether USD (Stargate)",
+    decimals: 6,
+    address: "0x0709F39376dEEe2A2dfC94A58EdEb2Eb9DF012bD",
+  },
+  {
     symbol: "PENGU",
     name: "Pudgy Penguins",
     decimals: 18,
