@@ -69,7 +69,7 @@ export function Checker() {
         if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
         if (controller.signal.aborted || request.current !== controller) return;
         if (BigInt(body.blockNumber) >= confirmed.current.abstract &&
-            BigInt(body.ethereumBlock ?? 0) >= confirmed.current.ethereum) {
+            (body.ethereumBlock === undefined || BigInt(body.ethereumBlock) >= confirmed.current.ethereum)) {
           setState({ kind: "done", data: body as BalancesResponse });
           return;
         }
@@ -149,6 +149,10 @@ export function Checker() {
     run(list);
   }
 
+  function openBridge(request: BridgeModalRequest) {
+    setBridgeModal(current => current ?? request);
+  }
+
   const loading = state.kind === "loading";
   const data = state.kind === "done" ? state.data : null;
   const checked = useMemo(() => parseAddresses(fromUrl).addresses, [fromUrl]);
@@ -156,7 +160,7 @@ export function Checker() {
 
   return (
     <>
-      <header>
+      <header data-bridge-background="">
         <div className="wrap bar">
           <div className="brand-group">
             <Link className="brand" href="/" aria-label="gnabs home">
@@ -182,7 +186,7 @@ export function Checker() {
           <button
             type="button"
             className="bridge-link"
-            onClick={() => setBridgeModal({ wallet: checked[0], action: "Bridge" })}
+            onClick={() => openBridge({ wallet: checked[0], action: "Bridge" })}
           >
             <ArrowLeftRight size={14} />
             Bridge
@@ -190,7 +194,7 @@ export function Checker() {
           <ConnectWallet onAddresses={addConnected} />
         </div>
       </header>
-      <main>
+      <main data-bridge-background="">
         <div className="hero">
           <div className="wrap">
             <h1>
@@ -348,7 +352,7 @@ export function Checker() {
             loading={loading}
             count={count}
             refreshKey={bridgeRefreshKey}
-            onOpenBridge={(req) => setBridgeModal(req)}
+            onOpenBridge={openBridge}
           />
           {state.kind === "idle" && <Leaderboard preview />}
         </div>

@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { getTcpRedis, getUpstashConfig, upstashPipeline } from "./redis";
+import { getUpstashConfig, runRedisCommand, upstashPipeline } from "./redis";
 
 const RATE_PREFIX = "gnabs:rl:";
 
@@ -73,9 +73,8 @@ const defaultStore: RateLimitStore = {
         const [row] = await upstashPipeline(upstash, [["EVAL", incrementScript, 1, key, cost, windowMs]]);
         pair = row.result;
       } else {
-        const redis = await getTcpRedis();
-        if (!redis) return memoryIncrement(key, cost, windowMs);
-        pair = await redis.eval(incrementScript, 1, key, cost, windowMs);
+        pair = await runRedisCommand(redis => redis.eval(incrementScript, 1, key, cost, windowMs));
+        if (pair === null) return memoryIncrement(key, cost, windowMs);
       }
       if (!Array.isArray(pair) || !Number.isSafeInteger(pair[0]) || !Number.isSafeInteger(pair[1]))
         throw new Error("Invalid counter response");

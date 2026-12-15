@@ -46,6 +46,7 @@ import {
   stargateRouteFor,
   submit,
   walletBalances,
+  TransactionFailedError,
   verifyTransferLogs,
   withdrawalStatus,
   type PreparedTransfer,
@@ -58,6 +59,8 @@ import {
 export const actions = ["Bridge", "Finalize", "Unwrap", "Send"] as const;
 export type TabAction = (typeof actions)[number];
 export const WITHDRAWAL_HISTORY_KEY = "gnabs:abstract-withdrawals";
+const WITHDRAWAL_HISTORY_LIMIT = 30;
+const PENDING_WITHDRAWAL_KEY = "gnabs:pending-abstract-withdrawals";
 export const STARGATE_HISTORY_KEY = "gnabs:stargate-inflight";
 
 export type TransfersProps = {
@@ -78,6 +81,7 @@ type SubmittedTx = {
   stargate?: boolean;
   done: boolean;
   failed?: boolean;
+  pendingWithdrawal?: boolean;
 };
 
 type ReceiverWallet = {
@@ -167,15 +171,29 @@ function quoteError(e: unknown) {
   return message.split("\n")[0].slice(0, 220);
 }
 
-export function loadSavedWithdrawalHashes(): Hash[] {
+function readWithdrawalHashes(key: string): Hash[] {
   if (typeof window === "undefined") return [];
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(WITHDRAWAL_HISTORY_KEY) ?? "[]");
-    if (Array.isArray(saved)) return saved.filter((h): h is Hash => typeof h === "string" && isHash(h));
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(saved)) return saved.filter((h): h is Hash => typeof h === "string" && isHash(h)).slice(0, WITHDRAWAL_HISTORY_LIMIT);
   } catch {
     /* Storage unavailable */
   }
   return [];
+}
+
+// These hashes are lookup candidates only. Discovery verifies every withdrawal onchain.
+export function loadSavedWithdrawalHashes(): Hash[] {
+  return [...new Set([...readWithdrawalHashes(PENDING_WITHDRAWAL_KEY), ...readWithdrawalHashes(WITHDRAWAL_HISTORY_KEY)])];
+}
+
+function storeWithdrawalHashes(key: string, hashes: Hash[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(hashes.slice(0, WITHDRAWAL_HISTORY_LIMIT)));
+    return true;
+  } catch {
+    return false; // The submitted hash remains visible for manual recovery.
+  }
 }
 
 export function loadSavedStargateTxs(): SavedStargateTx[] {
@@ -400,15 +418,20 @@ export function Transfers({
     }
   }
 
-  function saveWithdrawalHash(id: Hash) {
-    setHash(id);
-    const next = [...new Set([id, ...loadSavedWithdrawalHashes(), ...history])].slice(0, 30);
-    setHistory(next);
-    try {
-      localStorage.setItem(WITHDRAWAL_HISTORY_KEY, JSON.stringify(next));
-    } catch {
-      /* Keep the hash visible for manual recovery. */
+  function updateWithdrawalLookup(broadcast: Hash, state: "pending" | "failed" | "verified", id = broadcast) {
+    const pending = readWithdrawalHashes(PENDING_WITHDRAWAL_KEY).filter(h => h !== broadcast && h !== id);
+    if (state === "pending") pending.unshift(broadcast);
+    if (state === "verified") {
+      const verified = readWithdrawalHashes(WITHDRAWAL_HISTORY_KEY).filter(h => h !== id);
+      if (!storeWithdrawalHashes(WITHDRAWAL_HISTORY_KEY, [id, ...verified])) pending.unshift(id);
     }
+    storeWithdrawalHashes(PENDING_WITHDRAWAL_KEY, pending);
+    setHash(state === "failed" ? "" : id);
+    setHistory(previous => {
+      const other = previous.filter(h => h !== broadcast && h !== id);
+      // Allow both local lists and a distinct initial hash from the results view.
+      return state === "failed" ? other : [id, ...other].slice(0, 2 * WITHDRAWAL_HISTORY_LIMIT + 1);
+    });
   }
 
   async function track(
@@ -416,23 +439,28 @@ export function Transfers({
     opts: { ethereum: true } | { ethereum: false; review: PreparedTransfer; sender: Address },
   ) {
     const stargate = !opts.ethereum && opts.review.routeKind === "stargate";
+    const native = !opts.ethereum && opts.review.routeKind === "native";
+    if (native) updateWithdrawalLookup(id, "pending");
     setTx({ hash: id, ethereum: opts.ethereum, stargate, done: false });
     setReview(undefined);
     setClaimAck(false);
     setAmount("");
     onSigningChange?.(false);
     setBusy("Waiting for confirmation…");
-    const receipt = await confirm(id, opts.ethereum).then(receipt => {
+    let receipt;
+    try {
+      receipt = await confirm(id, opts.ethereum);
       if (!opts.ethereum) {
         const sent = verifyTransferLogs(receipt.logs, opts.sender, opts.review);
         if (sent) saveStargateTx({ hash: receipt.transactionHash, ...sent, createdAt: Date.now() });
-        else if (opts.review.action === "Bridge") saveWithdrawalHash(receipt.transactionHash);
+        else if (native) updateWithdrawalLookup(id, "verified", receipt.transactionHash);
       }
-      return receipt;
-    }).catch(e => {
-      setTx(prev => prev && { ...prev, failed: true });
+    } catch (e) {
+      const pendingWithdrawal = native && !receipt && !(e instanceof TransactionFailedError);
+      if (native && !pendingWithdrawal) updateWithdrawalLookup(id, "failed");
+      setTx(prev => prev && { ...prev, failed: true, pendingWithdrawal });
       throw e;
-    });
+    }
     setTx({ hash: receipt.transactionHash, ethereum: opts.ethereum, stargate, done: true });
     if (!opts.ethereum) {
       minimumBlock.current = receipt.blockNumber;
@@ -450,7 +478,7 @@ export function Transfers({
     void run("Checking Ethereum settlement…", async () => {
       const res = await withdrawalStatus(hash.trim());
       setManualStatus(res);
-      saveWithdrawalHash(res.hash);
+      updateWithdrawalLookup(res.hash, "verified");
     });
   }
 
@@ -475,9 +503,9 @@ export function Transfers({
   }
 
   async function connectReceiverWallet(connector: Connector) {
-    await run("Connecting " + label(connector) + "…", async () => {
+    await run("Connecting " + label(connector) + "…", async signal => {
       const provider = await providerFor(connector);
-      const address = await requestAccount(provider, { chooseAccount: true });
+      const address = await requestAccount(provider, { chooseAccount: true, signal });
       setReceiverWallet({ address, provider, name: label(connector) });
     });
   }
@@ -792,9 +820,9 @@ export function Transfers({
                   agwOnly={initialAgw === true}
                   browserOnly={initialAgw === false}
                   onSelect={(c) =>
-                    run("Connecting to " + label(c) + "…", async () => {
+                    run("Connecting to " + label(c) + "…", async signal => {
                       const identified = await identify(await providerFor(c), c.id === AGW_ID, {
-                        chooseAccount: true,
+                        chooseAccount: true, signal,
                       });
                       setSource(identified);
                       setVerified(undefined);
@@ -1224,10 +1252,17 @@ export function Transfers({
                 </a>
               </>
             )}
-            {tx.done && action === "Bridge" && !tx.stargate ? (
+            {tx.pendingWithdrawal ? (
+              <>
+                <p>Confirmation is still unknown. Check this hash before submitting another withdrawal.</p>
+                <button type="button" className="secondary" onClick={() => switchAction("Finalize")}>
+                  Check in Finalize <ArrowRight size={16} />
+                </button>
+              </>
+            ) : tx.done && action === "Bridge" && !tx.stargate ? (
               <>
                 <p>
-                  Saved to your in-flight list. Return to Finalize once Ethereum settlement is
+                  Keep this hash. Return to Finalize once Ethereum settlement is
                   complete to claim with your receiving wallet.
                 </p>
                 <button

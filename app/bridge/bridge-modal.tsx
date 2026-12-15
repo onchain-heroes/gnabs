@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeftRight, X } from "lucide-react";
 import type { Address, Hash } from "viem";
 import { Transfers, type TabAction, type TransfersProps } from "./transfers";
@@ -21,23 +21,41 @@ type Props = {
   onSuccess?: TransfersProps["onSuccess"];
 };
 
-export function BridgeModal({ request, onClose, onSuccess }: Props) {
+export function BridgeModal({ request, ...props }: Props) {
+  if (!request) return null;
+  return (
+    <ActiveBridgeModal
+      key={`${request.wallet ?? ""}:${request.agw ?? ""}:${request.action ?? ""}:${request.symbol ?? ""}:${request.hash ?? ""}`}
+      request={request}
+      {...props}
+    />
+  );
+}
+
+function ActiveBridgeModal({ request, onClose, onSuccess }: Props & { request: BridgeModalRequest }) {
   const [signing, setSigning] = useState(false);
-  useEffect(() => {
-    if (!request) return;
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const previous = document.activeElement;
+    // Keep wallet-provider portals available while disabling the surrounding page.
+    const background = document.querySelectorAll("[data-bridge-background]:not([inert])");
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeButton.current?.focus();
+    background.forEach(node => node.setAttribute("inert", ""));
+    return () => {
+      background.forEach(node => node.removeAttribute("inert"));
+      document.body.style.overflow = prevOverflow;
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
+  useLayoutEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!signing && e.key === "Escape") onClose();
     };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [request, onClose, signing]);
-
-  if (!request) return null;
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose, signing]);
 
   return (
     <div
@@ -64,6 +82,7 @@ export function BridgeModal({ request, onClose, onSuccess }: Props) {
           </div>
           <button
             type="button"
+            ref={closeButton}
             className="icon bridge-modal-close"
             disabled={signing}
             onClick={onClose}
@@ -74,7 +93,6 @@ export function BridgeModal({ request, onClose, onSuccess }: Props) {
         </div>
         <div className="bridge-modal-scroll">
           <Transfers
-            key={`${request.wallet ?? ""}:${request.agw ?? ""}:${request.action ?? ""}:${request.symbol ?? ""}:${request.hash ?? ""}`}
             modal
             initialWallet={request.wallet}
             initialAgw={request.agw}

@@ -267,9 +267,10 @@ function isUserRejection(e: unknown): boolean {
 
 export async function requestAccount(
   provider: EIP1193Provider,
-  opts?: { chooseAccount?: boolean },
+  opts?: { chooseAccount?: boolean; signal?: AbortSignal },
 ): Promise<Address> {
   if (opts?.chooseAccount) {
+    opts.signal?.throwIfAborted();
     try {
       await provider.request({
         method: "wallet_requestPermissions",
@@ -280,6 +281,7 @@ export async function requestAccount(
       /* Some wallets (e.g. AGW or older injected providers) don't support wallet_requestPermissions. */
     }
   }
+  opts?.signal?.throwIfAborted();
   const [address] = await provider.request({ method: "eth_requestAccounts" });
   return recipient(address ?? "");
 }
@@ -290,7 +292,7 @@ export async function proveDestination(
   provider: EIP1193Provider,
   opts?: { requireDifferent?: boolean; expected?: Address; signal?: AbortSignal },
 ) {
-  const to = await requestAccount(provider, { chooseAccount: true });
+  const to = await requestAccount(provider, { chooseAccount: true, signal: opts?.signal });
   if (opts?.expected && !isAddressEqual(to, opts.expected))
     throw new Error("The wallet account does not match the pasted address.");
   if (opts?.requireDifferent && isAddressEqual(source.address, to)) {
@@ -317,9 +319,9 @@ export async function proveDestination(
 export async function identify(
   provider: EIP1193Provider,
   viaAGW: boolean,
-  opts?: { chooseAccount?: boolean },
+  opts?: { chooseAccount?: boolean; signal?: AbortSignal },
 ): Promise<Source> {
-  const address = await requestAccount(provider, { chooseAccount: !viaAGW && opts?.chooseAccount });
+  const address = await requestAccount(provider, { chooseAccount: !viaAGW && opts?.chooseAccount, signal: opts?.signal });
   const agw = viaAGW || (await isAGWAccount(l2Read, address));
   return { address, agw, provider };
 }
@@ -484,14 +486,17 @@ function isUnknownChainError(e: unknown): boolean {
   return /unrecognized chain|unknown chain|4902/i.test(err.message ?? "");
 }
 
-async function selectChain(provider: EIP1193Provider, chain: Chain, address: Address) {
+async function selectChain(provider: EIP1193Provider, chain: Chain, address: Address, signal?: AbortSignal) {
   const wallet = createWalletClient({ transport: custom(provider, { retryCount: 0 }) });
   if ((await wallet.getChainId()) !== chain.id) {
+    signal?.throwIfAborted();
     try {
       await wallet.switchChain({ id: chain.id });
     } catch (e) {
       if (isUnknownChainError(e)) {
+        signal?.throwIfAborted();
         await wallet.addChain({ chain });
+        signal?.throwIfAborted();
         await wallet.switchChain({ id: chain.id });
       } else {
         throw e;
@@ -694,7 +699,7 @@ export async function submit(
 ) {
   const { action, token, input, to, call } = review;
   signal?.throwIfAborted();
-  await selectChain(source.provider, abstract, source.address);
+  await selectChain(source.provider, abstract, source.address, signal);
   const wallet = createWalletClient({
     account: source.address,
     chain: abstract,
@@ -878,7 +883,7 @@ async function fetchExplorerWithdrawalHashes(address: Address) {
       if (!Array.isArray(body.items)) break;
       for (const item of body.items) {
         if (item.type === "withdrawal" && item.transactionHash && isHash(item.transactionHash))
-          found.set(item.transactionHash, item.timestamp);
+          found.set(item.transactionHash.toLowerCase() as Hash, item.timestamp);
       }
       if (page >= (body.meta?.totalPages ?? 1)) return { found, incomplete: false };
     }
@@ -928,11 +933,17 @@ export async function discoverWithdrawals(
     else incomplete = true;
   }
   // Local submissions have a separate budget, including before explorer indexing.
-  for (const hash of savedHashes.slice(0, 30)) {
-    if (!isHash(hash)) continue;
+  let remaining = 30;
+  for (const saved of savedHashes) {
+    if (!isHash(saved)) continue;
+    const hash = saved.toLowerCase() as Hash;
+    if (inspected.has(hash) || pending.has(hash)) continue;
     const known = completed.get(hash);
     if (known) inspected.set(hash, known);
-    else if (!pending.has(hash)) pending.set(hash, undefined);
+    else if (remaining > 0) {
+      pending.set(hash, undefined);
+      remaining--;
+    } else incomplete = true;
   }
   await mapPool([...pending], 3, async ([hash, ts]) => {
     try {
@@ -1064,13 +1075,12 @@ export async function finalize(provider: EIP1193Provider, hash: Hash, signal?: A
   const status = await withdrawalStatus(hash);
   if (!status.ready || status.complete)
     throw new Error("This withdrawal cannot be finalized now. Check its status again.");
-  signal?.throwIfAborted();
-  const account = await requestAccount(provider);
+  const account = await requestAccount(provider, { signal });
   if (!isAddressEqual(account, status.receiver))
     throw new Error(
       `Select the receiving Ethereum account (${status.receiver.slice(0, 6)}…${status.receiver.slice(-4)}) in your browser wallet (currently ${shortAddress(account)}).`,
     );
-  await selectChain(provider, mainnet, account);
+  await selectChain(provider, mainnet, account, signal);
   const wallet = createWalletClient({
     account,
     chain: mainnet,
@@ -1108,6 +1118,9 @@ export function verifyTransferLogs(logs: Log[], sender: Address, review: Prepare
   throw new Error("Receipt does not show the expected transfer. Check the explorer before retrying.");
 }
 
+// Only definitive receipt failures should discard a pending lookup. RPC errors may be transient.
+export class TransactionFailedError extends Error {}
+
 export async function confirm(hash: Hash, onEthereum = false) {
   let expected = hash;
   let replaced = false;
@@ -1120,8 +1133,8 @@ export async function confirm(hash: Hash, onEthereum = false) {
     },
   });
   if (replaced || receipt.transactionHash.toLowerCase() !== expected.toLowerCase())
-    throw new Error("Transaction cancelled or replaced. Check the explorer before trying again.");
+    throw new TransactionFailedError("Transaction cancelled or replaced. Check the explorer before trying again.");
   if (receipt.status !== "success")
-    throw new Error("Transaction reverted. Check the explorer before trying again.");
+    throw new TransactionFailedError("Transaction reverted. Check the explorer before trying again.");
   return receipt;
 }

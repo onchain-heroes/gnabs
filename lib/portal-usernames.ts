@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import { getTcpRedis, getUpstashConfig, upstashPipeline } from "./redis";
+import { getUpstashConfig, runRedisCommand, upstashPipeline } from "./redis";
 
 const KEY_PREFIX = "gnabs:portal:username:v2:";
 const PORTAL_API = "https://backend.portal.abs.xyz/api/user/address";
@@ -54,21 +54,17 @@ function defaultStore(): UsernameCacheStore {
   return {
     async mget(keys) {
       if (!keys.length) return [];
-      const redis = await getTcpRedis();
-      if (!redis) return keys.map(cachedUsername);
       try {
-        const vals = await redis.mget(...keys);
-        return vals.map((v, i) => v ?? cachedUsername(keys[i]));
+        const vals = await runRedisCommand(redis => redis.mget(...keys));
+        return keys.map((key, i) => vals?.[i] ?? cachedUsername(key));
       } catch {
         return keys.map(cachedUsername);
       }
     },
     async set(key, value, ttl) {
       cacheUsername(key, value, ttl);
-      const redis = await getTcpRedis();
-      if (!redis) return;
       try {
-        await redis.set(key, value, "PX", ttl);
+        await runRedisCommand(redis => redis.set(key, value, "PX", ttl));
       } catch {
         // The bounded local entry remains available.
       }

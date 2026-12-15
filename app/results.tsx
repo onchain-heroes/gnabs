@@ -575,16 +575,21 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                           data-symbol={t.symbol}
                           data-usd={pillUsd ?? undefined}
                           title={titleText}
+                          tabIndex={pillUsd ? 0 : undefined}
                         >
                           <Logo token={t} size={15} />
                           <span className="pill-sym">{t.symbol}</span>
                           <strong className="pill-amt">
                             <Amount value={raw} token={t} />
                           </strong>
+                          {pillUsd && <span className="pill-usd"> {pillUsd}</span>}
                         </span>
                       );
                     })}
 
+                    {mainnetEth === undefined && (
+                      <span className="currency-pill static">Ethereum ETH unavailable</span>
+                    )}
                     {hasMainnetEth && (
                       <a
                         className="currency-pill mainnet-pill"

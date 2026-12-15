@@ -463,6 +463,14 @@ button.currency-pill:hover {
   background: #122128;
 }
 .currency-pill.static { cursor: default; }
+.currency-pill .pill-usd {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .currency-pill.mainnet-pill {
   background: linear-gradient(125deg, #1b2242, #12182d);
   border-color: #627eea66;

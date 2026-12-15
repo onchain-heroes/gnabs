@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type Address, type Hash, parseEther, toHex } from "viem";
+import { type Address, type Hash, parseEther, pad, toEventSelector, toHex } from "viem";
+import { l2BaseTokenAddress } from "viem/zksync";
 import {
   BRIDGE_TOKENS, STARGATE_ROUTES, confirm, discoverWithdrawals, prepare, proveDestination, submit, type Source,
 } from "./transactions";
@@ -15,6 +16,8 @@ vi.mock("viem", async importOriginal => ({
 }));
 vi.mock("viem/zksync", async importOriginal => ({
   ...await importOriginal<typeof import("viem/zksync")>(), getL1ChainId: async () => 1,
+  getDefaultBridgeAddresses: async () => ({ sharedL2: "0x3333333333333333333333333333333333333333" }),
+  getTransactionDetails: async () => ({ status: "included" }),
 }));
 vi.mock("@abstract-foundation/agw-client", () => ({ isAGWAccount: async () => false }));
 
@@ -146,6 +149,62 @@ it("does not let 30 saved hashes crowd out new explorer pages", async () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(rpc.getTransactionReceipt).toHaveBeenCalledWith({ hash });
     expect(result).toEqual({ items: [], incomplete: true });
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+it.each(["eth_chainId", "wallet_switchEthereumChain", "wallet_addEthereumChain"])(
+  "stops wallet prompts on cancellation during %s", async stop => {
+    const controller = new AbortController();
+    const methods: string[] = [];
+    const wallet = { async request({ method }: { method: string }) {
+      methods.push(method);
+      if (method === stop) controller.abort();
+      if (method === "eth_chainId") return "0x1";
+      if (method === "wallet_switchEthereumChain") throw Object.assign(new Error("Unknown chain"), { code: 4902 });
+      if (method === "wallet_addEthereumChain") return null;
+      throw new Error(method);
+    } } as Source["provider"];
+    await expect(submit({ ...source, provider: wallet }, await quote(), undefined, controller.signal))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(methods.at(-1)).toBe(stop);
+  },
+);
+
+it("does not request accounts after cancellation during the permissions prompt", async () => {
+  const controller = new AbortController();
+  const request = vi.fn(async () => { controller.abort(); throw new Error("Unsupported"); });
+  await expect(proveDestination(source, { request } as unknown as Source["provider"], { signal: controller.signal }))
+    .rejects.toMatchObject({ name: "AbortError" });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("reports only distinct, uninspected withdrawals beyond the local scan budget", async () => {
+  const hashes = Array.from({ length: 31 }, (_, i) => toHex(i + 100, { size: 32 }));
+  rpc.getTransactionReceipt.mockResolvedValue({
+    status: "success",
+    logs: [
+      {
+        address: l2BaseTokenAddress,
+        topics: [toEventSelector("Withdrawal(address,address,uint256)"), pad(address), pad(to)],
+        data: toHex(1n, { size: 32 }),
+      },
+      { address: "0x0000000000000000000000000000000000008008", topics: [toEventSelector("L1MessageSent(address,bytes32,bytes)")] },
+    ],
+  });
+  const limited = await discoverWithdrawals([], hashes);
+  expect(limited.items).toHaveLength(30);
+  expect(limited.incomplete).toBe(true);
+  const duplicate = await discoverWithdrawals([], [...hashes.slice(0, 30), hashes[0]]);
+  expect(duplicate.incomplete).toBe(false);
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+    items: [{ type: "withdrawal", transactionHash: hashes[0] }],
+  }));
+  try {
+    const covered = await discoverWithdrawals([address], hashes);
+    expect(covered.items).toHaveLength(31);
+    expect(covered.incomplete).toBe(false);
   } finally {
     fetchSpy.mockRestore();
   }
