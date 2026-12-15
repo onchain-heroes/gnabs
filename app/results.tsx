@@ -387,7 +387,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
       )}
 
       {/* Unified Abstract summary strip */}
-      <div className="panel summary-strip">
+      <div className="panel summary-strip abstract-strip">
         <div className="strip-head">
           <span className="chain-title abstract">
             <i aria-hidden="true" /> Abstract
@@ -418,7 +418,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                 title={t.name}
               >
                 <div className="stat-label">
-                  <Logo token={t} size={16} />
+                  <Logo token={t} size={18} />
                   <span>{t.symbol}</span>
                 </div>
                 <div className="stat-value">
@@ -476,7 +476,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                   title={t.name}
                 >
                   <div className="stat-label">
-                    <Logo token={t} size={16} chain="ethereum" />
+                    <Logo token={t} size={13} chain="ethereum" />
                     <span>{t.symbol}</span>
                   </div>
                   <div className="stat-value">
@@ -630,7 +630,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                   </div>
 
                   {/* Abstract balances row (non-zero tokens only) */}
-                  <div className="chain-row">
+                  <div className="chain-row abstract-row">
                     <span className="chain-row-label abstract">
                       <i aria-hidden="true" /> Abstract
                     </span>
@@ -675,7 +675,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                                   })
                                 }
                               >
-                                <Logo token={t} size={14} />
+                                <Logo token={t} size={16} />
                                 <span className="pill-sym">{t.symbol}</span>
                                 <strong className="pill-amt">
                                   <Amount value={raw} token={t} />
@@ -693,7 +693,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                               title={titleText}
                               tabIndex={pillUsd ? 0 : undefined}
                             >
-                              <Logo token={t} size={14} />
+                              <Logo token={t} size={16} />
                               <span className="pill-sym">{t.symbol}</span>
                               <strong className="pill-amt">
                                 <Amount value={raw} token={t} />
@@ -706,13 +706,13 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                     </div>
                   </div>
 
-                  {/* Show non-zero mainnet holdings and any unavailable reads. */}
+                  {/* Ethereum mainnet row (non-zero holdings and any unavailable reads, secondary compact styling) */}
                   {(ethNonZeroTokens.length > 0 || missingEth.length > 0) && (
-                    <div className="chain-row">
+                    <div className="chain-row ethereum-row">
                       <span className="chain-row-label ethereum">
                         <i aria-hidden="true" /> Ethereum
                       </span>
-                      <div className="currency-pills">
+                      <div className="mainnet-readouts">
                         {missingEth.length > 0 && (
                           <span className="chain-empty">
                             {missingEth.length === ETHEREUM_TOKENS.length
@@ -724,22 +724,21 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                           const raw = mainnetBalances?.[t.symbol];
                           const pillUsd = formatUsd(tokenUsdValue(raw, t, data.prices?.[t.symbol]));
                           return (
-                            <a
+                            <span
                               key={`eth-${t.symbol}`}
-                              className="currency-pill mainnet-pill"
-                              href={`https://etherscan.io/address/${address}`}
-                              target="_blank"
-                              rel="noreferrer"
+                              className="mainnet-readout"
+                              tabIndex={pillUsd ? 0 : undefined}
                               data-symbol={t.symbol}
                               data-usd={pillUsd ?? undefined}
-                              title={`${t.name}${pillUsd ? ` (${pillUsd})` : ""} — view on Etherscan`}
+                              title={`${t.name}${pillUsd ? ` (${pillUsd})` : ""} (Ethereum mainnet)`}
                             >
-                              <Logo token={t} size={14} chain="ethereum" />
-                              <span className="pill-sym">{t.symbol}</span>
-                              <strong className="pill-amt">
+                              <Logo token={t} size={12} chain="ethereum" />
+                              <span className="readout-sym">{t.symbol}</span>
+                              <span className="readout-amt">
                                 <Amount value={raw} token={t} />
-                              </strong>
-                            </a>
+                              </span>
+                              {pillUsd && <span className="pill-usd"> {pillUsd}</span>}
+                            </span>
                           );
                         })}
                       </div>

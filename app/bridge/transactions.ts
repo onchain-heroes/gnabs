@@ -51,16 +51,26 @@ export const ETHEREUM_USDT: Address = "0xdAC17F958D2ee523a2206206994597C13D831ec
 export const LAYERZERO_ABSTRACT_EID = 30324;
 export const LAYERZERO_ETHEREUM_EID = 30101;
 
+export const STARGATE_ETH_POOL: Address = "0x221F0E1280Ec657503ca55c708105F1e1529527D";
+
 export type StargateRoute = {
-  symbol: "USDC" | "USDT";
-  l2Token: Address;
+  symbol: "ETH" | "USDC" | "USDT";
+  l2Token: Address | null;
   oft: Address;
-  l1Token: Address;
-  l1Symbol: "USDC" | "USDT";
+  l1Token: Address | null;
+  l1Symbol: "ETH" | "USDC" | "USDT";
 };
 
-// Canonical Stargate V2 Hydra OFT contracts on Abstract mainnet (verified onchain).
-export const STARGATE_ROUTES: Record<"USDC" | "USDT", StargateRoute> = {
+// Canonical Stargate V2 contracts on Abstract mainnet (verified onchain via TokenMessaging 0x183d6b...):
+// assetId 1 = USDC.e Hydra OFT, assetId 2 = USDT Hydra OFT, assetId 13 = Native ETH Pool.
+export const STARGATE_ROUTES: Record<"ETH" | "USDC" | "USDT", StargateRoute> = {
+  ETH: {
+    symbol: "ETH",
+    l2Token: null,
+    oft: STARGATE_ETH_POOL,
+    l1Token: null,
+    l1Symbol: "ETH",
+  },
   USDC: {
     symbol: "USDC",
     l2Token: ABSTRACT_USDC,
@@ -158,7 +168,7 @@ export type StargateInFlight = {
   created?: string;
   sender?: Address;
   receiver?: Address;
-  symbol?: "USDC" | "USDT";
+  symbol?: "ETH" | "USDC" | "USDT";
   amount?: string;
   scanUrl: string;
 };
@@ -168,9 +178,15 @@ export type SavedStargateTx = {
   guid: Hash;
   sender: Address;
   receiver: Address;
-  symbol: "USDC" | "USDT";
+  symbol: "ETH" | "USDC" | "USDT";
   amount: string;
   createdAt: number;
+};
+
+export type StargateEthPoolStatus = {
+  available: boolean;
+  reason?: string;
+  maxEth?: string;
 };
 
 const nativeAbi = parseAbi([
@@ -200,8 +216,32 @@ const stargateOftAbi = parseAbi([
 const messageTopic = toEventSelector("L1MessageSent(address,bytes32,bytes)");
 
 export function stargateRouteFor(token: Token): StargateRoute | undefined {
-  if (!token.address) return undefined;
-  return Object.values(STARGATE_ROUTES).find((route) => isAddressEqual(route.l2Token, token.address!));
+  if (!token.address) return token.symbol === "ETH" ? STARGATE_ROUTES.ETH : undefined;
+  return Object.values(STARGATE_ROUTES).find(
+    (route) => route.l2Token !== null && isAddressEqual(route.l2Token, token.address!),
+  );
+}
+
+export async function checkStargateEthPool(): Promise<StargateEthPoolStatus> {
+  try {
+    const oftQuote = await l2Read.readContract({
+      address: STARGATE_ETH_POOL,
+      abi: stargateOftAbi,
+      functionName: "quoteOFT",
+      args: [buildStargateSendParam(zeroAddress, 10_000_000_000_000_000n, 0n)],
+    });
+    const maxLD = oftQuote[0].maxAmountLD;
+    if (maxLD <= 0n) {
+      return { available: false, reason: "No Ethereum liquidity available in Stargate's ETH pool." };
+    }
+    return { available: true, maxEth: formatEther(maxLD) };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.includes("0x1dd77766")) {
+      return { available: false, reason: "Stargate's Abstract ETH pool is currently paused onchain." };
+    }
+    return { available: false, reason: "Stargate ETH route is currently unavailable." };
+  }
 }
 
 export function readAmount(input: string, token: Token, balance: bigint) {
@@ -421,11 +461,12 @@ export function buildStargateCall(
   minAmount: bigint,
   nativeFee: bigint,
   refundAddress: Address,
+  isNativeEth = false,
 ): Call {
   const sendParam = buildStargateSendParam(to, amount, minAmount);
   return {
     to: oft,
-    value: nativeFee,
+    value: isNativeEth ? amount + nativeFee : nativeFee,
     data: encodeFunctionData({
       abi: stargateOftAbi,
       functionName: "send",
@@ -567,24 +608,44 @@ async function prepareStargateBridge(
   amount: bigint,
   to: Address,
 ): Promise<PreparedTransfer> {
-  const [oftToken, ethBalance, allowance, oftQuote] = await Promise.all([
-    l2Read.readContract({ address: route.oft, abi: stargateOftAbi, functionName: "token" }),
-    l2Read.getBalance({ address: source.address }),
-    l2Read.readContract({
-      address: route.l2Token,
-      abi: erc20Abi,
-      functionName: "allowance",
-      args: [source.address, route.oft],
-    }),
-    l2Read.readContract({
-      address: route.oft,
-      abi: stargateOftAbi,
-      functionName: "quoteOFT",
-      args: [buildStargateSendParam(to, amount, 0n)],
-    }),
-  ]);
+  const isNativeEth = route.l2Token === null;
+  let oftToken: Address;
+  let ethBalance: bigint;
+  let allowance: bigint;
+  let oftQuote: readonly [
+    { minAmountLD: bigint; maxAmountLD: bigint },
+    readonly { feeAmountLD: bigint; description: string }[],
+    { amountSentLD: bigint; amountReceivedLD: bigint },
+  ];
+  try {
+    [oftToken, ethBalance, allowance, oftQuote] = await Promise.all([
+      l2Read.readContract({ address: route.oft, abi: stargateOftAbi, functionName: "token" }),
+      l2Read.getBalance({ address: source.address }),
+      isNativeEth
+        ? Promise.resolve(amount)
+        : l2Read.readContract({
+            address: route.l2Token!,
+            abi: erc20Abi,
+            functionName: "allowance",
+            args: [source.address, route.oft],
+          }),
+      l2Read.readContract({
+        address: route.oft,
+        abi: stargateOftAbi,
+        functionName: "quoteOFT",
+        args: [buildStargateSendParam(to, amount, 0n)],
+      }),
+    ]);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.includes("0x1dd77766")) {
+      throw new Error("Stargate's Abstract ETH pool is currently paused. Use Native Bridge instead.");
+    }
+    throw e;
+  }
 
-  if (!isAddressEqual(oftToken, route.l2Token))
+  const expectedToken = route.l2Token ?? zeroAddress;
+  if (!isAddressEqual(oftToken, expectedToken))
     throw new Error("Stargate pool token mismatch. Refusing to bridge.");
 
   const [limits, , receipt] = oftQuote;
@@ -601,14 +662,28 @@ async function prepareStargateBridge(
     args: [buildStargateSendParam(to, amount, minAmountLD), false],
   });
 
-  if (ethBalance <= feeQuote.nativeFee) {
+  const requiredEth = isNativeEth ? amount + feeQuote.nativeFee : feeQuote.nativeFee;
+  if (ethBalance <= requiredEth) {
     const needed = formatEther(feeQuote.nativeFee);
-    throw new Error(`Need more than ${needed} ETH on Abstract to cover the Stargate fee and gas.`);
+    throw new Error(
+      isNativeEth
+        ? `Need more than ${needed} extra ETH on Abstract to cover the Stargate fee and gas.`
+        : `Need more than ${needed} ETH on Abstract to cover the Stargate fee and gas.`,
+    );
   }
 
-  const call = buildStargateCall(route.oft, to, amount, minAmountLD, feeQuote.nativeFee, source.address);
-  const needsApproval = allowance < amount;
-  const approvalCall = needsApproval ? buildApproveCall(route.l2Token, route.oft, amount) : undefined;
+  const call = buildStargateCall(
+    route.oft,
+    to,
+    amount,
+    minAmountLD,
+    feeQuote.nativeFee,
+    source.address,
+    isNativeEth,
+  );
+  const needsApproval = !isNativeEth && allowance < amount;
+  const approvalCall =
+    needsApproval && route.l2Token ? buildApproveCall(route.l2Token, route.oft, amount) : undefined;
 
   const nextCall = approvalCall ?? call;
   const { data } = await l2Read.call({ account: source.address, ...nextCall });
@@ -624,7 +699,7 @@ async function prepareStargateBridge(
     call,
     approvalCall,
     routeKind: "stargate",
-    l1Token: route.l1Token,
+    l1Token: route.l1Token ?? undefined,
     l1Symbol: route.l1Symbol,
     estimatedReceived: formatUnits(receivedLD, token.decimals),
     minAmountLD,
@@ -641,6 +716,7 @@ export async function prepare(
   token: Token,
   input: string,
   to: Address,
+  opts?: { route?: BridgeRouteKind },
 ): Promise<PreparedTransfer> {
   const [balance, ethBalance] = await Promise.all([
     balanceOf(source.address, token),
@@ -655,7 +731,9 @@ export async function prepare(
   if (action === "Bridge") {
     await Promise.all([verifyRoute(), checkDestination(source, to)]);
     const stargate = stargateRouteFor(token);
-    if (stargate) {
+    const preferredRoute = opts?.route ?? (token.address && stargate ? "stargate" : "native");
+    if (preferredRoute === "stargate") {
+      if (!stargate) throw new Error(`${token.symbol} is not supported on Stargate V2.`);
       return prepareStargateBridge(source, token, stargate, input, amount, to);
     }
   }
@@ -706,7 +784,7 @@ export async function submit(
     transport: signingTransport(source.provider, source.address, abstract, signal),
   });
 
-  let fresh = await prepare(source, action, token, input, to);
+  let fresh = await prepare(source, action, token, input, to, { route: review.routeKind });
 
   if (fresh.routeKind === "stargate") {
     assertReviewedQuote(review, fresh);
@@ -717,7 +795,7 @@ export async function submit(
       await confirm(approveHash, false);
       signal?.throwIfAborted();
       onStep?.(`Confirm ${token.symbol} bridge in your wallet (step 2 of 2)…`);
-      fresh = await prepare(source, action, token, input, to);
+      fresh = await prepare(source, action, token, input, to, { route: review.routeKind });
       assertReviewedQuote(review, fresh, true);
     }
     return wallet.sendTransaction(fresh.call);
@@ -978,16 +1056,17 @@ type LayerZeroMessage = {
   created?: string;
 };
 
-const STARGATE_ASSET_SYMBOLS: Record<number, "USDC" | "USDT"> = {
+const STARGATE_ASSET_SYMBOLS: Record<number, "ETH" | "USDC" | "USDT"> = {
   1: "USDC",
   2: "USDT",
+  13: "ETH",
 };
 
 // Stargate V2 Taxi message format:
-// byte 0: cmd (0x01 = taxi), bytes 1..2: uint16 assetId (1=USDC, 2=USDT),
+// byte 0: cmd (0x01 = taxi), bytes 1..2: uint16 assetId (1=USDC, 2=USDT, 13=ETH),
 // bytes 3..34: bytes32 receiver (right-aligned address), bytes 35..42: uint64 amountSD (6 decimals)
 export function decodeStargateTaxiPayload(payload?: string): {
-  symbol?: "USDC" | "USDT";
+  symbol?: "ETH" | "USDC" | "USDT";
   receiver?: Address;
   amount?: string;
 } {
@@ -1104,7 +1183,7 @@ export function verifyTransferLogs(logs: Log[], sender: Address, review: Prepare
     const sent = parseEventLogs({ abi: stargateOftAbi, logs: emitted }).find(({ args }) =>
       isAddressEqual(args.fromAddress, sender) && args.dstEid === LAYERZERO_ETHEREUM_EID &&
       args.amountSentLD === amount && review.minAmountLD !== undefined && args.amountReceivedLD >= review.minAmountLD);
-    if (sent && (token.symbol === "USDC" || token.symbol === "USDT")) {
+    if (sent && (token.symbol === "ETH" || token.symbol === "USDC" || token.symbol === "USDT")) {
       return {
         sender, receiver: to, symbol: token.symbol, guid: sent.args.guid,
         amount: formatUnits(sent.args.amountReceivedLD, token.decimals),

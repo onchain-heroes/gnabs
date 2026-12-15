@@ -121,7 +121,9 @@ it("labels partial mainnet totals and preserves other mainnet assets when a read
   }));
   await act(async () => root.render(<Checker />));
   expect(document.querySelector(".mainnet-strip .strip-total")?.textContent).toContain("Partial total");
-  expect(document.querySelector(".wallet-item .mainnet-pill")?.textContent).toContain("USDC");
+  const readout = document.querySelector(".wallet-item .mainnet-readout");
+  expect(readout?.tagName).toBe("SPAN");
+  expect(readout?.textContent).toContain("USDC");
   expect(document.querySelector(".wallet-item")?.textContent).toContain("USDT unavailable");
   expect(document.querySelector(".mainnet-strip")?.textContent).toContain("Unavailable");
 });

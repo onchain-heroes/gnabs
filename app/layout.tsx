@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "@fontsource-variable/geist";
 import "./globals.css";
+import { BridgeStatusBar } from "./bridge-status-bar";
 import { Providers } from "./providers";
 import { ShutdownNotice } from "./shutdown-notice";
 
@@ -20,7 +21,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <ShutdownNotice />
-        <Providers>{children}</Providers>
+        <Providers>
+          <BridgeStatusBar />
+          {children}
+        </Providers>
         <footer className="wrap" data-bridge-background="">
           <div className="footer-main">
             <img src="/onchain-heroes.png" alt="Onchain Heroes" width={98} height={30} />

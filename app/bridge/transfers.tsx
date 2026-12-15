@@ -32,6 +32,7 @@ import {
   BRIDGEABLE_SYMBOLS,
   BRIDGE_TOKENS,
   CANONICAL_WETH,
+  checkStargateEthPool,
   confirm,
   discoverStargateInFlight,
   discoverWithdrawals,
@@ -43,12 +44,12 @@ import {
   proveDestination,
   recipient,
   requestAccount,
-  stargateRouteFor,
   submit,
   walletBalances,
   TransactionFailedError,
   verifyTransferLogs,
   withdrawalStatus,
+  type BridgeRouteKind,
   type PreparedTransfer,
   type SavedStargateTx,
   type SettlementSubstage,
@@ -211,7 +212,9 @@ export function loadSavedStargateTxs(): SavedStargateTx[] {
             isHash((x as SavedStargateTx).guid) &&
             isAddress((x as SavedStargateTx).sender) &&
             isAddress((x as SavedStargateTx).receiver) &&
-            ((x as SavedStargateTx).symbol === "USDC" || (x as SavedStargateTx).symbol === "USDT") &&
+            ((x as SavedStargateTx).symbol === "ETH" ||
+              (x as SavedStargateTx).symbol === "USDC" ||
+              (x as SavedStargateTx).symbol === "USDT") &&
             typeof (x as SavedStargateTx).amount === "string" &&
             typeof (x as SavedStargateTx).createdAt === "number" &&
             (x as SavedStargateTx).createdAt >= cutoff,
@@ -258,6 +261,9 @@ export function Transfers({
   const [manualReceiverInput, setManualReceiverInput] = useState("");
 
   const [symbol, setSymbol] = useState(resolvedInitialSymbol);
+  const [bridgeRoute, setBridgeRoute] = useState<BridgeRouteKind>(
+    resolvedInitialSymbol === "ETH" ? "native" : "stargate",
+  );
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const [review, setReview] = useState<PreparedTransfer>();
@@ -283,7 +289,27 @@ export function Transfers({
   }, []);
 
   const token = BRIDGE_TOKENS.find((t) => t.symbol === symbol) ?? BRIDGE_TOKENS[0];
-  const isStargateAsset = action === "Bridge" && Boolean(stargateRouteFor(token));
+
+  const stargateEthQuery = useQuery({
+    queryKey: ["stargate-eth-pool-status"],
+    queryFn: () => checkStargateEthPool(),
+    enabled: action === "Bridge" && symbol === "ETH",
+    staleTime: 60_000,
+    retry: 0,
+  });
+
+  const nativeSupported = symbol === "ETH";
+  const stargateSupported =
+    symbol === "USDC" || symbol === "USDT" || (symbol === "ETH" && stargateEthQuery.data?.available === true);
+
+  const effectiveBridgeRoute: BridgeRouteKind =
+    bridgeRoute === "native" && !nativeSupported
+      ? "stargate"
+      : bridgeRoute === "stargate" && !stargateSupported
+        ? "native"
+        : bridgeRoute;
+
+  const isStargateAsset = action === "Bridge" && effectiveBridgeRoute === "stargate";
 
   // Read optional ?wallet= and ?action= query params when used on standalone /bridge page.
   useEffect(() => {
@@ -387,8 +413,10 @@ export function Transfers({
   const bridgeReceiver = verified;
 
   function switchAction(next: TabAction, nextSymbol?: string, nextAmount = "") {
+    const resolvedSym = nextSymbol ?? (next === "Unwrap" ? "WETH" : "ETH");
     setAction(next);
-    setSymbol(nextSymbol ?? (next === "Unwrap" ? "WETH" : "ETH"));
+    setSymbol(resolvedSym);
+    setBridgeRoute(resolvedSym === "ETH" ? "native" : "stargate");
     setAmount(nextAmount);
     setTo("");
     setReview(undefined);
@@ -1080,7 +1108,9 @@ export function Transfers({
                             disabled={action === "Unwrap"}
                             value={symbol}
                             onChange={(e) => {
-                              setSymbol(e.target.value);
+                              const nextSym = e.target.value;
+                              setSymbol(nextSym);
+                              setBridgeRoute(nextSym === "ETH" ? "native" : "stargate");
                               setAmount("");
                               setError("");
                             }}
@@ -1123,11 +1153,63 @@ export function Transfers({
                       </div>
 
                       {action === "Bridge" && (
-                        <p className="route-note">
-                          {isStargateAsset
-                            ? `Bridges via Stargate V2 to canonical Ethereum ${symbol} (auto-delivers, pays LayerZero fee in ETH on Abstract).`
-                            : "Bridges via Abstract native bridge (2-step: requires claiming on Ethereum mainnet and paying ETH gas)."}
-                        </p>
+                        <div className="route-picker" role="radiogroup" aria-label="Bridge provider">
+                          <h3>Choose bridge</h3>
+                          <div className="route-grid">
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={effectiveBridgeRoute === "native"}
+                              disabled={!nativeSupported}
+                              className={`route-card ${effectiveBridgeRoute === "native" ? "selected" : ""}`}
+                              onClick={() => {
+                                setBridgeRoute("native");
+                                setError("");
+                              }}
+                            >
+                              <div className="route-card-top">
+                                <strong>Native Bridge</strong>
+                                <span className="route-eta">~24 hours</span>
+                              </div>
+                              <p className="route-desc">
+                                {nativeSupported
+                                  ? "2-step Abstract canonical bridge. Wait ~24h for Ethereum settlement, then claim with your receiving wallet (pays Ethereum L1 gas)."
+                                  : `Not available for ${symbol} — Abstract's ${symbol} is a Stargate token without a native L1 bridge route.`}
+                              </p>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={effectiveBridgeRoute === "stargate"}
+                              disabled={!stargateSupported}
+                              className={`route-card ${effectiveBridgeRoute === "stargate" ? "selected" : ""}`}
+                              onClick={() => {
+                                setBridgeRoute("stargate");
+                                setError("");
+                              }}
+                            >
+                              <div className="route-card-top">
+                                <strong>Stargate V2</strong>
+                                <span className={`route-eta ${stargateSupported ? "fast" : "paused"}`}>
+                                  {symbol === "ETH"
+                                    ? stargateEthQuery.isLoading
+                                      ? "Checking…"
+                                      : stargateEthQuery.data?.available
+                                        ? "~1–5 min"
+                                        : "Paused"
+                                    : "~1–5 min"}
+                                </span>
+                              </div>
+                              <p className="route-desc">
+                                {symbol === "ETH" && !stargateEthQuery.isLoading && !stargateEthQuery.data?.available
+                                  ? stargateEthQuery.data?.reason ??
+                                    "Stargate's Abstract ETH pool is currently paused. Use Native Bridge for ETH."
+                                  : "1-step LayerZero transfer. Pays bridge fee in ETH on Abstract and auto-delivers to Ethereum — no claim transaction needed."}
+                              </p>
+                            </button>
+                          </div>
+                        </div>
                       )}
 
                       {action === "Unwrap" && (
@@ -1220,7 +1302,11 @@ export function Transfers({
                                     ? recipient(to.trim())
                                     : source.address;
                               setClaimAck(false);
-                              setReview(await prepare(source, action, token, amount, receiver));
+                              setReview(
+                                await prepare(source, action, token, amount, receiver, {
+                                  route: action === "Bridge" ? effectiveBridgeRoute : undefined,
+                                }),
+                              );
                             },
                           )
                         }

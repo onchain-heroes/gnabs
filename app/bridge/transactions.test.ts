@@ -216,14 +216,16 @@ describe("transaction construction", () => {
     ).toEqual([to, usdc.address, 1n]);
   });
 
-  it("routes Abstract USDC.e and USDT through canonical Stargate V2 OFT contracts", () => {
+  it("routes Abstract ETH, USDC.e and USDT through canonical Stargate V2 contracts", () => {
+    const ethRoute = stargateRouteFor(eth);
     const usdcRoute = stargateRouteFor(usdc);
     const usdtRoute = stargateRouteFor(usdt);
+    expect(ethRoute?.oft).toBe(STARGATE_ROUTES.ETH.oft);
+    expect(ethRoute?.l2Token).toBeNull();
     expect(usdcRoute?.oft).toBe(STARGATE_ROUTES.USDC.oft);
     expect(usdcRoute?.l1Token).toBe(ETHEREUM_USDC);
     expect(usdtRoute?.oft).toBe(STARGATE_ROUTES.USDT.oft);
     expect(usdtRoute?.l1Token).toBe(ETHEREUM_USDT);
-    expect(stargateRouteFor(eth)).toBeUndefined();
     expect(stargateRouteFor(weth)).toBeUndefined();
     expect(stargateRouteFor(pengu)).toBeUndefined();
 
@@ -237,6 +239,12 @@ describe("transaction construction", () => {
     expect(call.to).toBe(STARGATE_ROUTES.USDC.oft);
     expect(call.value).toBe(fee);
     expect(call.data.slice(0, 10)).toBe("0xc7c7f5b3");
+
+    const ethAmt = parseEther("0.25");
+    const ethCall = buildStargateCall(STARGATE_ROUTES.ETH.oft, to, ethAmt, ethAmt, fee, from, true);
+    expect(ethCall.to).toBe(STARGATE_ROUTES.ETH.oft);
+    expect(ethCall.value).toBe(ethAmt + fee);
+    expect(ethCall.data.slice(0, 10)).toBe("0xc7c7f5b3");
 
     const approve = buildApproveCall(usdc.address!, STARGATE_ROUTES.USDC.oft, 10_000_000n);
     expect(approve.to).toBe(usdc.address);
@@ -272,6 +280,14 @@ describe("in-flight bridge discovery", () => {
       symbol: "USDT",
       receiver: "0x0133f65eCB4E7560805457809e36229513151650",
       amount: "31.198214",
+    });
+
+    const ethPayload =
+      "0x01000d000000000000000000000000cb70a771720240afea61ed09255ea8af4c8c0b7800000000000f4240";
+    expect(decodeStargateTaxiPayload(ethPayload)).toEqual({
+      symbol: "ETH",
+      receiver: "0xCB70A771720240AFEA61Ed09255ea8af4C8C0b78",
+      amount: "1",
     });
   });
 

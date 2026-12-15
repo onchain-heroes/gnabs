@@ -59,6 +59,89 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--mint); outline-
   color: #ffe4ba;
 }
 
+.bridge-status-bar {
+  background: #0c131d;
+  border-bottom: 1px solid #1a2535;
+  padding: 5px 0;
+  font-size: 11.5px;
+}
+.bridge-status-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+}
+.bridge-status-title {
+  color: #7c8fa4;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 10.5px;
+}
+.bridge-status-list {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bridge-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #101926;
+  border: 1px solid #1e2c3e;
+  color: #c7d4e3;
+  cursor: default;
+  line-height: 1.35;
+}
+.bridge-status-chip.paused {
+  background: #241b10;
+  border-color: #543b1c;
+  color: #ffd89b;
+}
+.bridge-status-chip.unavailable {
+  background: #231317;
+  border-color: #4f252b;
+  color: #ffb2b7;
+}
+.bridge-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--mint);
+  box-shadow: 0 0 0 2px #4beea522;
+}
+.bridge-status-chip.paused .bridge-status-dot {
+  background: #ffbe5c;
+  box-shadow: 0 0 0 2px #ffbe5c26;
+}
+.bridge-status-chip.unavailable .bridge-status-dot {
+  background: var(--error);
+  box-shadow: 0 0 0 2px #ff949a26;
+}
+.bridge-status-name {
+  font-weight: 600;
+  color: #eef4fa;
+}
+.bridge-status-chip.paused .bridge-status-name { color: #ffe4b5; }
+.bridge-status-state {
+  color: #8ea1b7;
+  font-size: 11px;
+}
+.bridge-status-chip.paused .bridge-status-state {
+  color: #ffbe5c;
+  font-weight: 600;
+}
+.bridge-status-chip.unavailable .bridge-status-state {
+  color: var(--error);
+  font-weight: 600;
+}
+
 header { position: relative; z-index: 2; border-bottom: 1px solid #ffffff10; background: #0a0f17; }
 .bar, .heading, .actions, .toolbar, .row { display: flex; align-items: center; }
 .bar { min-height: 48px; gap: 14px; }
@@ -416,81 +499,125 @@ section > h2, .breakdown-heading { margin-block: 18px 8px; }
   padding: 1px 7px;
   font-size: 11.5px;
 }
-/* Calm, unified summary strips */
+/* Summary strips: Abstract is primary & prominent; Ethereum Mainnet is secondary & compact */
 .summary-strip {
   overflow: hidden;
-  border-color: #1c2633;
-  background: #0d141d;
+  border-color: #213733;
+  background: linear-gradient(180deg, #101d22 0%, #0d151e 70%);
+}
+.summary-strip.abstract-strip {
+  border-top: 2px solid var(--mint);
+  box-shadow: 0 8px 24px #02080d38;
 }
 .summary-strip + .summary-strip { margin-top: 10px; }
-.summary-strip.mainnet-strip { border-color: #202a46; background: #0d1322; }
+.summary-strip.mainnet-strip {
+  border-color: #1c2233;
+  border-style: dashed;
+  background: #090d15;
+}
 .strip-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 9px 14px;
-  border-bottom: 1px solid #ffffff0a;
+  padding: 11px 16px;
+  border-bottom: 1px solid #ffffff0c;
+}
+.mainnet-strip .strip-head {
+  padding: 6px 14px;
+  border-bottom: 1px solid #ffffff07;
 }
 .chain-title {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
-  font-weight: 620;
-  color: #dbe4ef;
+  font-size: 13.5px;
+  font-weight: 660;
+  color: #f2f7fc;
 }
-.chain-title i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.chain-title.abstract i { background: var(--mint); box-shadow: 0 0 0 3px #4beea51f; }
-.chain-title.ethereum i { background: #627eea; box-shadow: 0 0 0 3px #627eea26; }
+.chain-title.ethereum {
+  font-size: 11.5px;
+  font-weight: 560;
+  color: #8f9cc4;
+}
+.chain-title i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.chain-title.abstract i { background: var(--mint); box-shadow: 0 0 0 3px #4beea526; }
+.chain-title.ethereum i { width: 6px; height: 6px; background: #627eea; box-shadow: 0 0 0 2px #627eea22; }
 .strip-right { display: inline-flex; align-items: center; gap: 12px; }
 .strip-total {
-  font-size: 14px;
-  font-weight: 680;
+  font-size: 17px;
+  font-weight: 700;
   color: var(--mint);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
-.strip-total.ethereum { color: #a7b8ff; }
+.strip-total.ethereum {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #8f9fd6;
+}
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .stat-cell {
-  padding: 10px 14px;
+  padding: 13px 15px;
   border-top: 1px solid #ffffff08;
   min-width: 0;
 }
+.mainnet-strip .stat-cell {
+  padding: 7px 12px;
+}
 .stat-cell:nth-child(-n+2) { border-top: 0; }
-.stat-cell.muted-cell { opacity: 0.48; }
+.stat-cell.muted-cell { opacity: 0.42; }
 .stat-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
-  font-weight: 560;
-  color: #9baabf;
+  font-size: 12.5px;
+  font-weight: 580;
+  color: #aec0d4;
 }
+.mainnet-strip .stat-label {
+  font-size: 11px;
+  font-weight: 520;
+  color: #7c89ab;
+  gap: 5px;
+}
+.mainnet-strip .stat-label .token { width: 13px; height: 13px; }
 .stat-value {
-  margin-top: 4px;
-  font-size: 17px;
-  font-weight: 620;
+  margin-top: 5px;
+  font-size: 21px;
+  font-weight: 660;
   letter-spacing: -0.03em;
-  color: #f4f8fc;
+  color: #ffffff;
   font-variant-numeric: tabular-nums;
-  line-height: 1.25;
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
-.stat-value .long { font-size: 13.5px; }
-.stat-usd {
+.stat-value .long { font-size: 15px; }
+.mainnet-strip .stat-value {
   margin-top: 2px;
-  font-size: 11.5px;
-  color: #7d8fa4;
+  font-size: 13.5px;
+  font-weight: 560;
+  color: #b4c0dc;
+}
+.mainnet-strip .stat-value .long { font-size: 11.5px; }
+.stat-usd {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #8da4ba;
   font-variant-numeric: tabular-nums;
+}
+.mainnet-strip .stat-usd {
+  margin-top: 1px;
+  font-size: 10.5px;
+  color: #667494;
 }
 @media (min-width: 640px) {
   .stat-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .stat-cell { border-top: 0; border-left: 1px solid #ffffff08; padding: 11px 13px; }
+  .stat-cell { border-top: 0; border-left: 1px solid #ffffff08; padding: 14px 15px; }
+  .mainnet-strip .stat-cell { padding: 8px 12px; }
   .stat-cell:first-child { border-left: 0; }
 }
 
@@ -579,44 +706,76 @@ section > h2, .breakdown-heading { margin-block: 18px 8px; }
   align-items: center;
 }
 @media (min-width: 560px) {
-  .chain-row { grid-template-columns: 74px minmax(0, 1fr); gap: 10px; }
+  .chain-row { grid-template-columns: 78px minmax(0, 1fr); gap: 10px; }
+}
+.chain-row.ethereum-row {
+  margin-top: 3px;
+  padding-top: 8px;
+  border-top: 1px dashed #1b2434;
 }
 .chain-row-label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
-  font-weight: 560;
-  color: #7c8ea3;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #95abc2;
 }
-.chain-row-label i { width: 5px; height: 5px; border-radius: 50%; flex: none; }
-.chain-row-label.abstract i { background: var(--mint); }
-.chain-row-label.ethereum i { background: #627eea; }
-.chain-empty { font-size: 11.5px; color: #5b6d82; }
+.chain-row-label i { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.chain-row-label.abstract { color: #b7f6dc; }
+.chain-row-label.abstract i { background: var(--mint); box-shadow: 0 0 0 2px #4beea524; }
+.chain-row-label.ethereum {
+  font-size: 10.5px;
+  font-weight: 540;
+  color: #7482a8;
+}
+.chain-row-label.ethereum i { width: 5px; height: 5px; background: #627eea; opacity: 0.75; }
+.chain-empty { font-size: 12px; color: #5b6d82; }
 
 .currency-pill {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px 3px 6px;
-  min-height: 26px;
-  border-radius: 7px;
-  background: #0a1018;
-  border: 1px solid #1e2a38;
-  font-size: 12px;
+  gap: 6px;
+  padding: 5px 12px 5px 8px;
+  min-height: 34px;
+  border-radius: 8px;
+  background: #101c22;
+  border: 1px solid #243c3a;
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
 }
-.currency-pill .token { width: 14px; height: 14px; }
-.currency-pill .pill-sym { color: #8c9eb2; font-size: 11.5px; font-weight: 520; }
-.currency-pill .pill-amt { color: #eef3f9; font-weight: 600; }
-button.currency-pill:hover { border-color: #4beea555; background: #111f24; }
-.currency-pill.mainnet-pill {
-  background: #0c1224;
-  border-color: #2c3a66;
+.currency-pill .token { width: 16px; height: 16px; }
+.currency-pill .pill-sym { color: #95b1bd; font-size: 12px; font-weight: 540; }
+.currency-pill .pill-amt { color: #ffffff; font-size: 14px; font-weight: 660; letter-spacing: -0.015em; }
+button.currency-pill:hover { border-color: #4beea577; background: #14262b; }
+
+/* Secondary read-only Ethereum mainnet readouts (flat, muted, distinct from Abstract pills) */
+.mainnet-readouts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
 }
-.currency-pill.mainnet-pill .pill-sym { color: #96a8e8; }
-.currency-pill.mainnet-pill:hover { border-color: #627eea; background: #121a33; }
+.mainnet-readout {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 0;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  color: #9ba9c9;
+}
+.mainnet-readout .token { width: 12px; height: 12px; opacity: 0.82; }
+.mainnet-readout .readout-sym { color: #6e7ca1; font-size: 11px; font-weight: 520; }
+.mainnet-readout .readout-amt { color: #b7c3df; font-weight: 560; }
+.mainnet-readout + .mainnet-readout::before {
+  content: "·";
+  color: #37435e;
+  margin-right: 6px;
+}
 
 .wallet-inflight {
   margin-top: 2px;
@@ -638,7 +797,8 @@ button.currency-pill:hover { border-color: #4beea555; background: #111f24; }
   flex-wrap: wrap;
   gap: 6px;
 }
-.currency-pill[data-usd]::after {
+.currency-pill[data-usd]::after,
+.mainnet-readout[data-usd]::after {
   content: attr(data-usd);
   position: absolute;
   left: 50%;
@@ -659,7 +819,9 @@ button.currency-pill:hover { border-color: #4beea555; background: #111f24; }
   z-index: 20;
 }
 .currency-pill[data-usd]:hover::after,
-.currency-pill[data-usd]:focus-visible::after {
+.currency-pill[data-usd]:focus-visible::after,
+.mainnet-readout[data-usd]:hover::after,
+.mainnet-readout[data-usd]:focus-visible::after {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
