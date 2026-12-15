@@ -494,14 +494,20 @@ section > h2, .breakdown-heading { margin-block: 18px 8px; }
   .stat-cell:first-child { border-left: 0; }
 }
 
-/* Decluttered wallet list & inline chain rows */
-.wallet-list { overflow: visible; border-color: #1c2633; background: #0d141d; }
+/* Decluttered wallet cards & inline chain rows */
+.wallet-list {
+  display: grid;
+  gap: 10px;
+}
 .wallet-item {
   display: grid;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 13px 15px;
+  border-color: #1c2633;
+  background: #0d141d;
+  transition: border-color 0.15s ease;
 }
-.wallet-item + .wallet-item { border-top: 1px solid #ffffff0c; }
+.wallet-item:hover { border-color: #29384b; }
 .wallet-identity {
   display: flex;
   align-items: center;

@@ -507,10 +507,10 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
               </span>
             )}
           </div>
-          <div className="panel wallet-list">
+          <div className="wallet-list">
             {loading &&
               Array.from({ length: Math.min(count, 6) }, (_, i) => (
-                <div className="wallet-item" key={i}>
+                <div className="panel wallet-item" key={i}>
                   <div className="wallet-top">
                     <span className="skeleton" style={{ width: 160 }} />
                   </div>
@@ -541,7 +541,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
               const nickname = getNickname(address);
 
               return (
-                <div className="wallet-item" key={address}>
+                <div className="panel wallet-item" key={address}>
                   <div className="wallet-top">
                     <div className="wallet-identity">
                       {agw && <AgwBadge />}
