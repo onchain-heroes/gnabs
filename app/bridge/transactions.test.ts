@@ -5,6 +5,7 @@ import {
   toHex,
   type Log,
   erc20Abi,
+  isAddress,
   pad,
   parseAbi,
   parseEther,
@@ -13,6 +14,7 @@ import {
   type Hash,
 } from "viem";
 import { l2BaseTokenAddress } from "viem/zksync";
+import { ETHEREUM_TOKENS, TOKENS } from "../../lib/tokens";
 import {
   BRIDGE_TOKENS,
   CANONICAL_WETH,
@@ -52,6 +54,14 @@ afterEach(() => {
 });
 
 describe("transfer validation", () => {
+  it("uses valid EIP-55 checksummed addresses for all configured tokens", () => {
+    for (const token of [...TOKENS, ...ETHEREUM_TOKENS]) {
+      if (token.address !== null) {
+        expect(isAddress(token.address, { strict: true }), `${token.name} ${token.address}`).toBe(true);
+      }
+    }
+  });
+
   it("rejects malformed, zero and excessive or silently rounded amounts", () => {
     for (const s of ["", "1.0000001", "0", "1e3", "-2", "0.0000005", "2", "1,000"]) {
       expect(() => readAmount(s, usdc, 1000000n)).toThrow();

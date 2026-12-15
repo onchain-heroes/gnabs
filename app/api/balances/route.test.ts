@@ -10,14 +10,21 @@ vi.mock("@/lib/balances", () => ({ getBalances: read }));
 vi.mock("@/lib/parse", () => import("../../../lib/parse"));
 vi.mock("@/lib/tokens", () => import("../../../lib/tokens"));
 
-const address = "0x1111111111111111111111111111111111111111";
+let address: string;
 const query = (fresh = false) => GET(new NextRequest(
   "https://example.test/api/balances?address=" + address + (fresh ? "&fresh=1" : ""),
 ));
 const data = (blockNumber: string, agw: boolean | null = false) => ({
-  blockNumber, ethereumBlock: "99", wallets: [{ address, errors: [], agw, mainnetEth: "0" }],
+  blockNumber, ethereumBlock: "99",
+  wallets: [{
+    address, errors: [], agw,
+    mainnetBalances: { ETH: "0", WETH: "0", USDC: "0", USDT: "0", PENGU: "0" } as Record<string, string>,
+  }],
 });
+let walletId = 0;
 beforeEach(() => {
+  // Each case needs a distinct key in the route's module-level cache.
+  address = "0x" + String(++walletId).padStart(40, "0");
   admit.mockReset().mockResolvedValue({ allowed: true });
   read.mockReset();
 });
@@ -41,5 +48,15 @@ it("prevents a slow older read from replacing a newer snapshot", async () => {
   expect(second.headers.get("x-cache")).toBe("BYPASS");
   finish(data("100"));
   await first;
+  expect((await (await query()).json()).blockNumber).toBe("200");
+});
+
+it("prevents shared caching of a missing Ethereum token even with a valid ETH read", async () => {
+  read.mockResolvedValueOnce(data("200"));
+  await query(true);
+  const partial = data("201");
+  delete partial.wallets[0].mainnetBalances.USDT;
+  read.mockResolvedValueOnce(partial);
+  expect((await query(true)).headers.get("cache-control")).toBe("no-store");
   expect((await (await query()).json()).blockNumber).toBe("200");
 });

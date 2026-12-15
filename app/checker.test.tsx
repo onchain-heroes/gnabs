@@ -26,11 +26,14 @@ vi.mock("./bridge/transfers", () => ({
   </>,
 }));
 
-const balances = { ETH: "1", WETH: "0", USDT: "0", USDC: "0", PENGU: "1000000000000000000" };
+const balances = { ETH: "1", WETH: "1", USDT: "0", USDC: "0", PENGU: "1000000000000000000" };
 function snapshot(mainnetEth?: string, ethereumBlock?: string) {
+  const mainnetBalances = ethereumBlock === undefined ? {} : {
+    ETH: mainnetEth, WETH: "0", USDC: "0", USDT: "0", PENGU: "0",
+  };
   return Response.json({
-    blockNumber: "10", ethereumBlock, prices: { PENGU: 2 }, totals: balances,
-    wallets: [{ address, balances, mainnetEth, agw: false, errors: [] }],
+    blockNumber: "10", ethereumBlock, prices: { PENGU: 2 }, totals: balances, mainnetTotals: mainnetBalances,
+    wallets: [{ address, balances, mainnetBalances, agw: false, errors: [] }],
   });
 }
 const read = vi.fn();
@@ -54,9 +57,9 @@ it("keeps background controls inert and the active request locked through signin
   await act(async () => root.render(<Checker />));
   const notice = document.body.appendChild(document.createElement("a"));
   notice.setAttribute("data-bridge-background", "");
-  const opener = button("button.bridge-link");
+  const opener = button("button.nav-link");
   opener.focus();
-  await click("button.bridge-link");
+  await click("button.nav-link");
   expect(document.activeElement === button(".bridge-modal-close")).toBe(true);
   expect(notice.hasAttribute("inert")).toBe(true);
   await click("#sign");
@@ -81,24 +84,24 @@ it("does not carry a signing lock over to another request", async () => {
 
 it("preserves Abstract balances after a confirmation when Ethereum is unavailable", async () => {
   await act(async () => root.render(<Checker />));
-  expect(document.body.textContent).not.toContain("Ethereum ETH unavailable");
-  await click("button.bridge-link");
+  expect(document.querySelector(".wallet-item .ethereum")).toBeNull();
+  await click("button.nav-link");
   read.mockResolvedValueOnce(snapshot());
   await click("#finish");
   expect(document.querySelector('[data-symbol="PENGU"]')).toBeTruthy();
-  expect(document.body.textContent).toContain("Ethereum ETH unavailable");
+  expect(document.querySelector(".wallet-item .chain-row-label.ethereum")?.parentElement?.textContent).toContain("Balances unavailable");
   expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("still retries a known stale Ethereum height and distinguishes a failed wallet read from zero", async () => {
   vi.useFakeTimers();
   await act(async () => root.render(<Checker />));
-  await click("button.bridge-link");
+  await click("button.nav-link");
   read.mockResolvedValueOnce(snapshot("10", "19")).mockResolvedValueOnce(snapshot(undefined, "20"));
   await click("#finish");
   await act(async () => vi.advanceTimersByTimeAsync(1250).then(() => {}));
   expect(read).toHaveBeenCalledTimes(3);
-  expect(document.body.textContent).toContain("Ethereum ETH unavailable");
+  expect(document.querySelector(".wallet-item .chain-row-label.ethereum")?.parentElement?.textContent).toContain("ETH unavailable");
 });
 
 it("makes a static token's price reachable by keyboard and screen reader", async () => {
@@ -107,4 +110,18 @@ it("makes a static token's price reachable by keyboard and screen reader", async
   pill.focus();
   expect(document.activeElement === pill).toBe(true);
   expect(pill.textContent).toContain(pill.dataset.usd);
+});
+
+it("labels partial mainnet totals and preserves other mainnet assets when a read fails", async () => {
+  const mainnetBalances = { ETH: "0", WETH: "0", USDC: "1000000", PENGU: "0" };
+  read.mockReset().mockResolvedValueOnce(Response.json({
+    blockNumber: "10", ethereumBlock: "11", prices: { USDC: 1, USDT: 1 },
+    totals: balances, mainnetTotals: mainnetBalances,
+    wallets: [{ address, balances, mainnetBalances, agw: false, errors: [] }],
+  }));
+  await act(async () => root.render(<Checker />));
+  expect(document.querySelector(".mainnet-strip .strip-total")?.textContent).toContain("Partial total");
+  expect(document.querySelector(".wallet-item .mainnet-pill")?.textContent).toContain("USDC");
+  expect(document.querySelector(".wallet-item")?.textContent).toContain("USDT unavailable");
+  expect(document.querySelector(".mainnet-strip")?.textContent).toContain("Unavailable");
 });

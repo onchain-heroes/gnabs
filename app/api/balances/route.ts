@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getBalances, type BalancesResponse } from "@/lib/balances";
 import { parseAddresses } from "@/lib/parse";
 import { admitRequest, clientIpFromHeaders, rateLimitHeaders } from "@/lib/rate-limit";
-import { MAX_WALLETS } from "@/lib/tokens";
+import { ETHEREUM_TOKENS, MAX_WALLETS } from "@/lib/tokens";
 
 export const dynamic = "force-dynamic";
 
@@ -83,7 +83,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const data = await getBalances(addresses);
-    const complete = data.wallets.every(w => !w.errors.length && w.agw !== null && w.mainnetEth !== undefined);
+    const complete = data.ethereumBlock !== undefined && data.wallets.every(w =>
+      !w.errors.length && w.agw !== null &&
+      ETHEREUM_TOKENS.every(t => w.mainnetBalances[t.symbol] !== undefined),
+    );
     const prior = responseCache.get(cacheKey);
     if (complete && (!prior || (BigInt(data.blockNumber) >= BigInt(prior.data.blockNumber) &&
         BigInt(data.ethereumBlock ?? 0) >= BigInt(prior.data.ethereumBlock ?? 0)))) {

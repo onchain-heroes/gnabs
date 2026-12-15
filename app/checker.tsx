@@ -176,16 +176,13 @@ export function Checker() {
               height={24}
             />
           </div>
-          <span className="network">
-            <i /> Abstract Mainnet
-          </span>
-          <Link href="/leaderboard" className="bridge-link">
+          <Link href="/leaderboard" className="nav-link">
             <Trophy size={14} />
             Leaderboard
           </Link>
           <button
             type="button"
-            className="bridge-link"
+            className="nav-link"
             onClick={() => openBridge({ wallet: checked[0], action: "Bridge" })}
           >
             <ArrowLeftRight size={14} />

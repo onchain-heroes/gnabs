@@ -1015,6 +1015,16 @@ export function Transfers({
                       </div>
                     )}
 
+                    <p className="terms-inline-note">
+                      Interacts directly with existing third-party contracts. Double-check the
+                      contract address, amount, and recipient in your wallet before signing. Use at
+                      your own risk —{" "}
+                      <a href="/terms" target="_blank" rel="noreferrer">
+                        Terms of Use
+                      </a>
+                      .
+                    </p>
+
                     <div className="actions">
                       <button
                         type="button"

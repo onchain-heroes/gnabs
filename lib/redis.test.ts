@@ -27,7 +27,10 @@ vi.mock("ioredis", () => ({
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.clearAllMocks(); });
 
 it("shares one ready connection between concurrent callers", async () => {
-  const [first, second] = await Promise.all([getTcpRedis(), getTcpRedis()]);
+  // Other cases may already have warmed the shared connection.
+  vi.resetModules();
+  const cold = await import("./redis");
+  const [first, second] = await Promise.all([cold.getTcpRedis(), cold.getTcpRedis()]);
   expect(first?.status).toBe("ready");
   expect(first).toBe(second);
   expect(connect).toHaveBeenCalledTimes(1);
