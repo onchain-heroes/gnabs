@@ -4,6 +4,7 @@ import "./globals.css";
 import { BridgeStatusBar } from "./bridge-status-bar";
 import { Providers } from "./providers";
 import { ShutdownNotice } from "./shutdown-notice";
+import { VisitorCounter } from "./visitor-counter";
 
 const title = "gnabs — Abstract Wallet Balance Checker";
 const description =
@@ -34,6 +35,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <a className="footer-terms-link" href="/terms">
               Terms of Use
             </a>
+            <VisitorCounter />
           </div>
           <p className="footer-disclaimer">
             Non-custodial interface using existing third-party deployed contracts. Always

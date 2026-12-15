@@ -941,6 +941,20 @@ footer strong { font-weight: 560; color: #d5dde8; }
   text-underline-offset: 2px;
 }
 .footer-terms-link:hover { color: white; }
+.visitor-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #101925;
+  border: 1px solid #223042;
+  color: #8fa3b8;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.visitor-counter svg { color: var(--mint); }
+.visitor-counter strong { color: #eef4fa; font-weight: 620; }
 .footer-disclaimer {
   font-size: 11px;
   color: #6f8196;
