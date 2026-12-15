@@ -664,6 +664,14 @@ button.currency-pill:hover { border-color: #4beea555; background: #111f24; }
   transform: translateX(-50%) translateY(0);
 }
 .currency-pill.static { cursor: default; }
+.currency-pill .pill-usd {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 tr.inflight-subrow {
   background: #0b121b;

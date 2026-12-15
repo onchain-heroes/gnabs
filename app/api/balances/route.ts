@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getBalances, type BalancesResponse } from "@/lib/balances";
 import { parseAddresses } from "@/lib/parse";
-import { checkRateLimit, clientIpFromHeaders, rateLimitHeaders } from "@/lib/rate-limit";
-import { MAX_WALLETS } from "@/lib/tokens";
+import { admitRequest, clientIpFromHeaders, rateLimitHeaders } from "@/lib/rate-limit";
+import { ETHEREUM_TOKENS, MAX_WALLETS } from "@/lib/tokens";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +20,16 @@ function pruneResponseCache(now: number) {
 }
 
 export async function GET(req: NextRequest) {
+  const raw = req.nextUrl.searchParams.getAll("address").join(",");
+  const { addresses, invalid, tooMany } = parseAddresses(raw);
+
   const ip = clientIpFromHeaders(req.headers);
-  const rl = await checkRateLimit({
+  const rl = await admitRequest({
     bucket: "balances",
     identifier: ip,
     limit: BALANCES_LIMIT_PER_MIN,
+    cost: Math.max(1, Math.ceil(addresses.length / 10)),
+    globalLimit: 600,
     windowMs: BALANCES_WINDOW_MS,
   });
   const rlHeaders = rateLimitHeaders(rl);
@@ -34,9 +39,6 @@ export async function GET(req: NextRequest) {
       { status: 429, headers: rlHeaders },
     );
   }
-
-  const raw = req.nextUrl.searchParams.getAll("address").join(",");
-  const { addresses, invalid, tooMany } = parseAddresses(raw);
 
   if (invalid.length > 0) {
     return NextResponse.json(
@@ -81,17 +83,24 @@ export async function GET(req: NextRequest) {
 
   try {
     const data = await getBalances(addresses);
-    pruneResponseCache(now);
-    responseCache.set(cacheKey, { at: now, data });
+    const complete = data.ethereumBlock !== undefined && data.wallets.every(w =>
+      !w.errors.length && w.agw !== null &&
+      ETHEREUM_TOKENS.every(t => w.mainnetBalances[t.symbol] !== undefined),
+    );
+    const prior = responseCache.get(cacheKey);
+    if (complete && (!prior || (BigInt(data.blockNumber) >= BigInt(prior.data.blockNumber) &&
+        BigInt(data.ethereumBlock ?? 0) >= BigInt(prior.data.ethereumBlock ?? 0)))) {
+      pruneResponseCache(Date.now());
+      responseCache.set(cacheKey, { at: Date.now(), data });
+    }
     return NextResponse.json(data, {
       headers: {
         ...rlHeaders,
-        "cache-control": fresh ? "no-store" : "s-maxage=15, stale-while-revalidate=30",
+        "cache-control": fresh || !complete ? "no-store" : "s-maxage=15, stale-while-revalidate=30",
         "x-cache": fresh ? "BYPASS" : "MISS",
       },
     });
-  } catch (err) {
-    console.error("balances failed", err);
+  } catch {
     return NextResponse.json(
       { error: "Could not reach Abstract RPC. Try again." },
       { status: 502, headers: rlHeaders },

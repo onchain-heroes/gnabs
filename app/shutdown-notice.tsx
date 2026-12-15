@@ -32,6 +32,7 @@ export function ShutdownNotice() {
   return (
     <a
       className="notice"
+      data-bridge-background=""
       href="https://x.com/AbstractChain/status/2132610390798590071"
       target="_blank"
       rel="noreferrer"

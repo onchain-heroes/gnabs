@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   decodeFunctionData,
+  encodeEventTopics,
+  toHex,
+  type Log,
   erc20Abi,
   isAddress,
   pad,
@@ -33,6 +36,7 @@ import {
   stargateRouteFor,
   submit,
   validateDestination,
+  verifyTransferLogs,
   type Source,
 } from "./transactions";
 
@@ -279,34 +283,32 @@ describe("in-flight bridge discovery", () => {
     const wrongChainHash: Hash =
       "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: [
-            {
-              pathway: { srcEid: 30324, dstEid: 30101 },
-              source: { tx: { txHash: inflightHash, from } },
-              status: { name: "INFLIGHT" },
-              created: "2026-12-15T12:00:00.000Z",
-            },
-            {
-              pathway: { srcEid: 30324, dstEid: 30101 },
-              source: { tx: { txHash: deliveredHash, from } },
-              status: { name: "DELIVERED" },
-            },
-            {
-              pathway: { srcEid: 30324, dstEid: 30184 },
-              source: { tx: { txHash: wrongChainHash, from } },
-              status: { name: "INFLIGHT" },
-            },
-          ],
-        }),
-        { status: 200 },
-      ),
-    );
+    const pathway = {
+      srcEid: 30324, dstEid: 30101,
+      sender: { address: "0x183d6b82680189bb4db826f739cdc9527d467b25" },
+      receiver: { address: "0x6d6620efa72948c5f68a3c8646d58c00d3f4a980" },
+    };
+    const payload = "0x010001000000000000000000000000cb70a771720240afea61ed09255ea8af4c8c0b7800000000346e6c33";
+    const message = {
+      pathway, guid: inflightHash,
+      source: { tx: { txHash: inflightHash, from, payload } },
+      status: { name: "INFLIGHT" },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+      data: [
+        message,
+        message,
+        { ...message, guid: deliveredHash, status: { name: "DELIVERED" } },
+        { ...message, guid: wrongChainHash, pathway: { ...pathway, dstEid: 30184 } },
+        { ...message, guid: wrongChainHash, pathway: { ...pathway, sender: { address: to } } },
+        { ...message, guid: wrongChainHash, source: { tx: { ...message.source.tx, from: to } } },
+        { ...message, guid: wrongChainHash, source: { tx: { ...message.source.tx, payload: "0x" } } },
+        { ...message, guid: wrongChainHash, status: { name: "FAILED" } },
+      ],
+    }));
 
     const found = await discoverStargateInFlight([from]);
-    expect(found).toHaveLength(1);
+    expect(found.map(m => m.status)).toEqual(["INFLIGHT", "FAILED"]);
     expect(found[0]).toMatchObject({
       hash: inflightHash,
       status: "INFLIGHT",
@@ -314,4 +316,18 @@ describe("in-flight bridge discovery", () => {
       scanUrl: `https://layerzeroscan.com/tx/${inflightHash}`,
     });
   });
+});
+
+it("requires an ERC-20 Transfer matching the reviewed token, amount and recipient", () => {
+  const call = buildCall("Send", usdc, 20n, to);
+  const review = { action: "Send" as const, amount: 20n, input: "0.00002", token: usdc, call, to };
+  const log = {
+    address: usdc.address!,
+    topics: encodeEventTopics({ abi: erc20Abi, eventName: "Transfer", args: { from, to } }),
+    data: toHex(20n, { size: 32 }),
+  } as Log;
+  expect(() => verifyTransferLogs([log], from, review)).not.toThrow();
+  expect(() => verifyTransferLogs([], from, review)).toThrow(/expected transfer/);
+  expect(() => verifyTransferLogs([log], from, { ...review, amount: 19n })).toThrow();
+  expect(() => verifyTransferLogs([{ ...log, address: usdt.address! }], from, review)).toThrow();
 });

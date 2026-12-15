@@ -21,7 +21,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <ShutdownNotice />
         <Providers>{children}</Providers>
-        <footer className="wrap">
+        <footer className="wrap" data-bridge-background="">
           <div className="footer-main">
             <img src="/onchain-heroes.png" alt="Onchain Heroes" width={98} height={30} />
             <span>

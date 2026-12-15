@@ -47,6 +47,8 @@ export function Checker() {
   const [bridgeModal, setBridgeModal] = useState<BridgeModalRequest | null>(null);
   const [bridgeRefreshKey, setBridgeRefreshKey] = useState(0);
   const request = useRef<AbortController | null>(null);
+  const confirmed = useRef({ abstract: 0n, ethereum: 0n });
+  const currentSelection = useRef(fromUrl);
   const inputs = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (addresses: string[], opts?: { fresh?: boolean }) => {
@@ -55,14 +57,25 @@ export function Checker() {
     request.current = controller;
     setState({ kind: "loading" });
     try {
-      const qs = addresses.map((a) => `address=${a}`).join("&") + (opts?.fresh ? "&fresh=1" : "");
-      const res = await fetch(`/api/balances?${qs}`, {
-        signal: controller.signal,
-        cache: opts?.fresh ? "no-store" : "default",
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
-      setState({ kind: "done", data: body as BalancesResponse });
+      const fresh = opts?.fresh || confirmed.current.abstract > 0n || confirmed.current.ethereum > 0n;
+      const qs = addresses.map((a) => `address=${a}`).join("&") + (fresh ? "&fresh=1" : "");
+      for (let attempt = 0; attempt < 3; attempt++) {
+        controller.signal.throwIfAborted();
+        const res = await fetch(`/api/balances?${qs}`, {
+          signal: controller.signal,
+          cache: fresh || attempt ? "no-store" : "default",
+        });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
+        if (controller.signal.aborted || request.current !== controller) return;
+        if (BigInt(body.blockNumber) >= confirmed.current.abstract &&
+            (body.ethereumBlock === undefined || BigInt(body.ethereumBlock) >= confirmed.current.ethereum)) {
+          setState({ kind: "done", data: body as BalancesResponse });
+          return;
+        }
+        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1250));
+      }
+      throw new Error("Balance data is behind the confirmed transaction. Refresh shortly.");
     } catch (e) {
       if (!controller.signal.aborted) {
         setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
@@ -83,6 +96,8 @@ export function Checker() {
   }, []);
 
   useEffect(() => {
+    currentSelection.current = fromUrl;
+    confirmed.current = { abstract: 0n, ethereum: 0n };
     const initial = initialRows(fromUrl);
     setRows(initial);
     setEditing(!fromUrl);
@@ -95,7 +110,7 @@ export function Checker() {
         void load(addresses);
       }
     }
-    return () => request.current?.abort();
+    return () => { currentSelection.current = ""; request.current?.abort(); };
   }, [fromUrl, load, validate]);
 
   function run(list: string[]) {
@@ -134,6 +149,10 @@ export function Checker() {
     run(list);
   }
 
+  function openBridge(request: BridgeModalRequest) {
+    setBridgeModal(current => current ?? request);
+  }
+
   const loading = state.kind === "loading";
   const data = state.kind === "done" ? state.data : null;
   const checked = useMemo(() => parseAddresses(fromUrl).addresses, [fromUrl]);
@@ -141,7 +160,7 @@ export function Checker() {
 
   return (
     <>
-      <header>
+      <header data-bridge-background="">
         <div className="wrap bar">
           <div className="brand-group">
             <Link className="brand" href="/" aria-label="gnabs home">
@@ -164,7 +183,7 @@ export function Checker() {
           <button
             type="button"
             className="nav-link"
-            onClick={() => setBridgeModal({ wallet: checked[0], action: "Bridge" })}
+            onClick={() => openBridge({ wallet: checked[0], action: "Bridge" })}
           >
             <ArrowLeftRight size={14} />
             Bridge
@@ -172,7 +191,7 @@ export function Checker() {
           <ConnectWallet onAddresses={addConnected} />
         </div>
       </header>
-      <main>
+      <main data-bridge-background="">
         <div className="hero">
           <div className="wrap">
             <h1>
@@ -330,7 +349,7 @@ export function Checker() {
             loading={loading}
             count={count}
             refreshKey={bridgeRefreshKey}
-            onOpenBridge={(req) => setBridgeModal(req)}
+            onOpenBridge={openBridge}
           />
           {state.kind === "idle" && <Leaderboard preview />}
         </div>
@@ -338,7 +357,10 @@ export function Checker() {
       <BridgeModal
         request={bridgeModal}
         onClose={() => setBridgeModal(null)}
-        onSuccess={() => {
+        onSuccess={({ blockNumber, ethereum }) => {
+          if (!currentSelection.current || currentSelection.current !== fromUrl) return;
+          const chain = ethereum ? "ethereum" : "abstract";
+          if (blockNumber > confirmed.current[chain]) confirmed.current[chain] = blockNumber;
           setBridgeRefreshKey((k) => k + 1);
           if (checked.length) void load(checked, { fresh: true });
         }}

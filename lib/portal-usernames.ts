@@ -1,15 +1,25 @@
 import type { Address } from "viem";
-import { getTcpRedis, getUpstashConfig, markTcpRedisUnavailable, upstashPipeline } from "./redis";
+import { getUpstashConfig, runRedisCommand, upstashPipeline } from "./redis";
 
-const KEY_PREFIX = "gnabs:portal:username:";
+const KEY_PREFIX = "gnabs:portal:username:v2:";
 const PORTAL_API = "https://backend.portal.abs.xyz/api/user/address";
 
 export type UsernameCacheStore = {
   mget(keys: string[]): Promise<Array<string | null>>;
-  set(key: string, value: string): Promise<void>;
+  set(key: string, value: string, ttl: number): Promise<void>;
 };
 
-const memoryFallback = new Map<string, string>();
+const memoryFallback = new Map<string, { value: string; expires: number }>();
+
+function cacheUsername(key: string, value: string, ttl: number) {
+  if (memoryFallback.size >= 2000) memoryFallback.delete(memoryFallback.keys().next().value!);
+  memoryFallback.set(key, { value, expires: Date.now() + ttl });
+}
+
+function cachedUsername(key: string) {
+  const entry = memoryFallback.get(key);
+  return entry && entry.expires > Date.now() ? entry.value : null;
+}
 const inflight = new Map<string, Promise<string | null>>();
 
 function defaultStore(): UsernameCacheStore {
@@ -24,16 +34,16 @@ function defaultStore(): UsernameCacheStore {
             keys.map((k) => ["GET", k]),
           );
           return rows.map((r, i) =>
-            typeof r?.result === "string" ? r.result : (memoryFallback.get(keys[i]) ?? null),
+            typeof r?.result === "string" ? r.result : cachedUsername(keys[i]),
           );
         } catch {
-          return keys.map((k) => memoryFallback.get(k) ?? null);
+          return keys.map(cachedUsername);
         }
       },
-      async set(key, value) {
-        memoryFallback.set(key, value);
+      async set(key, value, ttl) {
+        cacheUsername(key, value, ttl);
         try {
-          await upstashPipeline(upstash, [["SET", key, value]]);
+          await upstashPipeline(upstash, [["SET", key, value, "PX", ttl]]);
         } catch {
           /* Keep in-memory cache populated */
         }
@@ -44,33 +54,19 @@ function defaultStore(): UsernameCacheStore {
   return {
     async mget(keys) {
       if (!keys.length) return [];
-      const redis = getTcpRedis();
-      if (!redis) return keys.map((k) => memoryFallback.get(k) ?? null);
       try {
-        if (redis.status === "wait") await redis.connect();
-        const vals = await redis.mget(...keys);
-        return vals.map((v, i) => {
-          if (v !== null) {
-            memoryFallback.set(keys[i], v);
-            return v;
-          }
-          return memoryFallback.get(keys[i]) ?? null;
-        });
+        const vals = await runRedisCommand(redis => redis.mget(...keys));
+        return keys.map((key, i) => vals?.[i] ?? cachedUsername(key));
       } catch {
-        markTcpRedisUnavailable();
-        return keys.map((k) => memoryFallback.get(k) ?? null);
+        return keys.map(cachedUsername);
       }
     },
-    async set(key, value) {
-      memoryFallback.set(key, value);
-      const redis = getTcpRedis();
-      if (!redis) return;
+    async set(key, value, ttl) {
+      cacheUsername(key, value, ttl);
       try {
-        if (redis.status === "wait") await redis.connect();
-        // No TTL: each address is looked up from Abstract Portal only ONCE.
-        await redis.set(key, value);
+        await runRedisCommand(redis => redis.set(key, value, "PX", ttl));
       } catch {
-        markTcpRedisUnavailable();
+        // The bounded local entry remains available.
       }
     },
   };
@@ -115,7 +111,7 @@ async function fetchOneUsername(
         signal: AbortSignal.timeout(4000),
       });
       if (res.status === 404) {
-        await store.set(key, JSON.stringify({ username: null }));
+        await store.set(key, JSON.stringify({ username: null }), 300_000);
         return null;
       }
       if (!res.ok) {
@@ -124,7 +120,7 @@ async function fetchOneUsername(
       }
       const body: unknown = await res.json();
       const username = extractPortalUsername(address, body);
-      await store.set(key, JSON.stringify({ username }));
+      await store.set(key, JSON.stringify({ username }), username ? 3_600_000 : 300_000);
       return username;
     } catch {
       return null;

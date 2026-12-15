@@ -3,7 +3,7 @@ import { createConfig, http } from "wagmi";
 import { abstract } from "wagmi/chains";
 import { injected } from "wagmi/connectors";
 
-// Wallets are only used to read an address; nothing is signed or sent.
+// The checker reads addresses. Bridge signing uses the selected connector provider.
 // Browser wallets (Rabby, MetaMask, Phantom, ...) are found through EIP-6963;
 // the plain injected() connector is a fallback for wallets that don't announce.
 export const wagmiConfig = createConfig({

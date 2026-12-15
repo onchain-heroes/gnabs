@@ -64,6 +64,7 @@ const SUBSTAGE_LABEL: Record<SettlementSubstage, string> = {
 };
 
 function settlingText(w: WithdrawalStatus, nowMs: number) {
+  if (w.proofUnavailable) return "Executed · claim status unavailable";
   const stage = SUBSTAGE_LABEL[w.substage] ?? "Settling";
   const left = formatRemainingCountdown(w.estimatedReadyAt, nowMs);
   return left ? `${stage} · ${left}` : `${stage} on Ethereum`;
@@ -354,7 +355,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
   });
 
   const inFlightWithdrawals = useMemo(
-    () => (withdrawalsQuery.data ?? []).filter((w) => !w.complete),
+    () => (withdrawalsQuery.data?.items ?? []).filter((w) => !w.complete),
     [withdrawalsQuery.data],
   );
   const inFlightStargate = stargateQuery.data ?? [];
@@ -394,6 +395,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
           <div className="strip-right">
             {data && grandTotalUsd !== null && (
               <strong className="strip-total" title="Estimated total USD value on Abstract">
+                {TOKENS.some(t => totalUsdBySymbol[t.symbol] === null) && "Partial total "}
                 {formatUsd(grandTotalUsd)}
               </strong>
             )}
@@ -457,6 +459,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                 className="strip-total ethereum"
                 title="Estimated total USD value on Ethereum mainnet"
               >
+                {ETHEREUM_TOKENS.some(t => mainnetTotalUsdBySymbol[t.symbol] === null) && "Partial total "}
                 {formatUsd(grandTotalMainnetUsd)}
               </strong>
             )}
@@ -507,6 +510,9 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
               </span>
             )}
           </div>
+          {(withdrawalsQuery.isError || withdrawalsQuery.data?.incomplete) && (
+            <p role="alert">Withdrawal scan incomplete. Refresh or check by hash in Finalize.</p>
+          )}
           <div className="wallet-list">
             {loading &&
               Array.from({ length: Math.min(count, 6) }, (_, i) => (
@@ -535,6 +541,8 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                 const raw = mainnetBalances?.[t.symbol];
                 return raw !== undefined && BigInt(raw) > 0n;
               });
+              const missingAbs = TOKENS.filter(t => balances[t.symbol] === undefined);
+              const missingEth = ETHEREUM_TOKENS.filter(t => mainnetBalances?.[t.symbol] === undefined);
               const walletWithdrawals = withdrawalsForWallet(address);
               const walletStargate = stargateForWallet(address);
               const hasInFlight = walletWithdrawals.length > 0 || walletStargate.length > 0;
@@ -593,7 +601,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                             onClick={() =>
                               onOpenBridge({
                                 wallet: address,
-                                agw,
+                                agw: agw ?? undefined,
                                 username: username ?? undefined,
                                 action: "Unwrap",
                                 symbol: "WETH",
@@ -609,7 +617,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                           onClick={() =>
                             onOpenBridge({
                               wallet: address,
-                              agw,
+                              agw: agw ?? undefined,
                               username: username ?? undefined,
                               action: "Bridge",
                             })
@@ -627,8 +635,11 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                       <i aria-hidden="true" /> Abstract
                     </span>
                     <div className="currency-pills">
+                      {missingAbs.length > 0 && (
+                        <span className="chain-empty">{missingAbs.map(t => t.symbol).join(", ")} unavailable</span>
+                      )}
                       {absNonZeroTokens.length === 0 ? (
-                        <span className="chain-empty">No balances</span>
+                        !missingAbs.length && <span className="chain-empty">No balances</span>
                       ) : (
                         absNonZeroTokens.map((t) => {
                           const raw = balances[t.symbol];
@@ -657,7 +668,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                                 onClick={() =>
                                   onOpenBridge?.({
                                     wallet: address,
-                                    agw,
+                                    agw: agw ?? undefined,
                                     username: username ?? undefined,
                                     action: isWeth ? "Unwrap" : "Bridge",
                                     symbol: t.symbol,
@@ -680,12 +691,14 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                               data-symbol={t.symbol}
                               data-usd={pillUsd ?? undefined}
                               title={titleText}
+                              tabIndex={pillUsd ? 0 : undefined}
                             >
                               <Logo token={t} size={14} />
                               <span className="pill-sym">{t.symbol}</span>
                               <strong className="pill-amt">
                                 <Amount value={raw} token={t} />
                               </strong>
+                              {pillUsd && <span className="pill-usd"> {pillUsd}</span>}
                             </span>
                           );
                         })
@@ -693,13 +706,20 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                     </div>
                   </div>
 
-                  {/* Ethereum mainnet row (non-zero tokens only, separate from Abstract) */}
-                  {ethNonZeroTokens.length > 0 && (
+                  {/* Show non-zero mainnet holdings and any unavailable reads. */}
+                  {(ethNonZeroTokens.length > 0 || missingEth.length > 0) && (
                     <div className="chain-row">
                       <span className="chain-row-label ethereum">
                         <i aria-hidden="true" /> Ethereum
                       </span>
                       <div className="currency-pills">
+                        {missingEth.length > 0 && (
+                          <span className="chain-empty">
+                            {missingEth.length === ETHEREUM_TOKENS.length
+                              ? "Balances unavailable"
+                              : missingEth.map(t => t.symbol).join(", ") + " unavailable"}
+                          </span>
+                        )}
                         {ethNonZeroTokens.map((t) => {
                           const raw = mainnetBalances?.[t.symbol];
                           const pillUsd = formatUsd(tokenUsdValue(raw, t, data.prices?.[t.symbol]));
@@ -800,12 +820,12 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                       ))}
 
                       {walletStargate.map((m) => (
-                        <div className="inflight-subitem" key={m.hash}>
+                        <div className="inflight-subitem" key={m.guid}>
                           <div className="inflight-subinfo">
                             <CornerDownRight size={13} className="branch-icon" />
                             <span
                               className="pill settling"
-                              title={m.statusMessage ?? "Stargate V2 auto-delivers to Ethereum in ~1–5 min"}
+                              title={m.statusMessage ?? "Check delivery on LayerZero Scan"}
                             >
                               <Clock size={11} /> Stargate ·{" "}
                               {m.status === "INFLIGHT" ? "In transit (~1–5m)" : m.status}
@@ -828,7 +848,7 @@ export function Results({ data, loading, count, refreshKey = 0, onOpenBridge }: 
                                 )}
                               </span>
                             )}
-                            <span className="sub-route">· auto-delivers</span>
+                            <span className="sub-route">{m.status === "INFLIGHT" ? "· auto-delivers" : "· check delivery status"}</span>
                           </div>
                           <a
                             className="secondary sub-cta"

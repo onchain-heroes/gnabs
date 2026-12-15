@@ -120,14 +120,14 @@ export function ConnectWallet({ onAddresses }: { onAddresses: (a: Address[]) => 
         if ((e as { name?: string }).name !== "ConnectorAlreadyConnectedError") throw e;
         accounts = await c.getAccounts();
       }
-      onAddresses([...accounts]);
+      onAddresses(c.id === AGW_ID ? accounts.slice(0, 1) : [...accounts]);
       setOpen(false);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(/reject|denied|cancel/i.test(msg) ? "Connection cancelled." : msg.split("\n")[0]);
     } finally {
       // Read the address, then let go, so another wallet can be connected next.
-      await disconnectAsync().catch(() => {});
+      await disconnectAsync({ connector: c }).catch(() => {});
       setPending(null);
     }
   }

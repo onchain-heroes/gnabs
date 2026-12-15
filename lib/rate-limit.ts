@@ -1,4 +1,5 @@
-import { getTcpRedis, getUpstashConfig, markTcpRedisUnavailable, upstashPipeline } from "./redis";
+import { isIP } from "node:net";
+import { getUpstashConfig, runRedisCommand, upstashPipeline } from "./redis";
 
 const RATE_PREFIX = "gnabs:rl:";
 
@@ -52,59 +53,54 @@ function memoryIncrement(key: string, cost: number, windowMs: number) {
   return { count: existing.count, ttlMs: Math.max(1, existing.expiresAt - now) };
 }
 
-function defaultRateLimitStore(): RateLimitStore {
-  const upstash = getUpstashConfig();
-  if (upstash) {
-    return {
-      async increment(key, cost, windowMs) {
-        try {
-          const rows = await upstashPipeline(upstash, [
-            ["INCRBY", key, cost],
-            ["PTTL", key],
-          ]);
-          const count = Number(rows[0]?.result ?? cost);
-          let ttlMs = Number(rows[1]?.result ?? -1);
-          if (ttlMs < 0) {
-            await upstashPipeline(upstash, [["PEXPIRE", key, windowMs]]);
-            ttlMs = windowMs;
-          }
-          return { count, ttlMs };
-        } catch {
-          return memoryIncrement(key, cost, windowMs);
-        }
-      },
-    };
-  }
+// Initialize the expiry atomically, including for old counters without a TTL.
+const incrementScript = `
+local count = redis.call("INCRBY", KEYS[1], ARGV[1])
+local ttl = redis.call("PTTL", KEYS[1])
+if ttl < 0 then
+  ttl = tonumber(ARGV[2])
+  redis.call("PEXPIRE", KEYS[1], ttl)
+end
+return {count, ttl}
+`;
 
-  return {
-    async increment(key, cost, windowMs) {
-      const redis = getTcpRedis();
-      if (!redis) return memoryIncrement(key, cost, windowMs);
-      try {
-        if (redis.status === "wait") await redis.connect();
-        const count = await redis.incrby(key, cost);
-        let ttlMs = await redis.pttl(key);
-        if (ttlMs < 0) {
-          await redis.pexpire(key, windowMs);
-          ttlMs = windowMs;
-        }
-        return { count, ttlMs };
-      } catch {
-        markTcpRedisUnavailable();
-        return memoryIncrement(key, cost, windowMs);
+const defaultStore: RateLimitStore = {
+  async increment(key, cost, windowMs) {
+    try {
+      const upstash = getUpstashConfig();
+      let pair: unknown;
+      if (upstash) {
+        const [row] = await upstashPipeline(upstash, [["EVAL", incrementScript, 1, key, cost, windowMs]]);
+        pair = row.result;
+      } else {
+        pair = await runRedisCommand(redis => redis.eval(incrementScript, 1, key, cost, windowMs));
+        if (pair === null) return memoryIncrement(key, cost, windowMs);
       }
-    },
-  };
-}
+      if (!Array.isArray(pair) || !Number.isSafeInteger(pair[0]) || !Number.isSafeInteger(pair[1]))
+        throw new Error("Invalid counter response");
+      return { count: pair[0], ttlMs: pair[1] };
+    } catch {
+      return memoryIncrement(key, cost, windowMs);
+    }
+  },
+};
 
 export function clientIpFromHeaders(headers: Pick<Headers, "get">): string {
-  const xff = headers.get("x-forwarded-for");
-  if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = headers.get("x-real-ip")?.trim() || headers.get("cf-connecting-ip")?.trim();
-  return realIp || "local";
+  // Assumes one trusted ingress overwrites or appends the connecting IP.
+  const ip = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim()
+    || headers.get("x-real-ip")?.trim();
+  return ip && isIP(ip) ? ip : "local";
+}
+
+export async function admitRequest({
+  bucket, globalLimit, ...opts
+}: Parameters<typeof checkRateLimit>[0] & { globalLimit: number }) {
+  const client = await checkRateLimit({ ...opts, bucket: bucket + ":ip" });
+  if (!client.allowed) return client;
+  const global = await checkRateLimit({
+    ...opts, bucket: bucket + ":global", identifier: "all", limit: globalLimit,
+  });
+  return global.allowed ? client : global;
 }
 
 export async function checkRateLimit({
@@ -124,7 +120,7 @@ export async function checkRateLimit({
 }): Promise<RateLimitResult> {
   const safeCost = Math.max(1, Math.floor(cost));
   const key = `${RATE_PREFIX}${bucket}:${identifier}`;
-  const backend = store ?? defaultRateLimitStore();
+  const backend = store ?? defaultStore;
   const { count, ttlMs } = await backend.increment(key, safeCost, windowMs);
   const now = Date.now();
   const allowed = count <= limit;
